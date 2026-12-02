@@ -367,3 +367,23 @@ def test_image_benchmark_counts_repeated_boxes_and_negative_images(tmp_path):
         "images": 2, "matched_heads": 1, "extra_boxes": 3, "missed_heads": 0,
         "negative_images": 1, "negative_images_flagged": 1,
     }
+
+def test_worker_crops_batch_and_map_to_original_frame():
+    import numpy as np
+    from modules.hardhat_detector import worker_head_evidence
+
+    inputs = []
+
+    def infer(image):
+        inputs.append(image.shape)
+        return [
+            {"bbox": [51, 8, 268, 312], "confidence": 0.9},
+            {"bbox": [319, 88, 322, 164], "confidence": 0.9},
+        ]
+
+    results = worker_head_evidence(np.zeros((200, 200, 3), dtype=np.uint8),
+                                   [(20, 20, 32, 60), (120, 20, 132, 60)], infer, 0.4)
+    assert inputs == [(640, 640, 3)]
+    assert len(results) == 1
+    assert results[0]["view"] == "hardhat_worker_crop"
+    assert results[0]["bbox"] == [18, 16, 33, 37]

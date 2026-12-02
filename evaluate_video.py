@@ -159,7 +159,7 @@ def acceptance_checks(report, *, min_fps=None, min_precision=None, min_recall=No
 def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zone=None,
              device=None, person_image_size=None, ppe_image_size=None, ppe_worker_crops=None, hardhat_model=None,
              person_tile_fallback=None, fall_only_crops=None, hardhat_fallback=None,
-             hardhat_tile_confidence=None):
+             hardhat_tile_confidence=None, hardhat_worker_confidence=None):
     from modules.enhanced_detector import Enhanced2A2SDetector
 
     capture = cv2.VideoCapture(str(video))
@@ -174,6 +174,7 @@ def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zo
                 ppe_worker_crops=ppe_worker_crops, hardhat_model=hardhat_model,
                 person_tile_fallback=person_tile_fallback, fall_only_crops=fall_only_crops,
                 hardhat_fallback=hardhat_fallback, hardhat_tile_confidence=hardhat_tile_confidence,
+                hardhat_worker_confidence=hardhat_worker_confidence,
             )
             try:
                 detector.profile = []
@@ -214,6 +215,7 @@ def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zo
                     "ppe_image_size": detector.ppe_detector.image_size,
                     "ppe_worker_crops": detector.ppe_worker_crops,
                     "fall_only_crops": detector.fall_only_crops,
+                    "hardhat_worker_confidence": detector.hardhat_detector.worker_confidence if detector.hardhat_detector else None,
                     "hardhat_tile_confidence": detector.hardhat_detector.tile_confidence if detector.hardhat_detector else None,
                     "hardhat_model": str(detector.hardhat_detector.model_path) if detector.hardhat_detector else None,
                     "hardhat_fallback": str(detector.hardhat_fallback.model_path) if detector.hardhat_fallback else None,
@@ -257,6 +259,7 @@ def main():
     parser.add_argument("--min-recall", type=float, help="Require at least this recall for each scored alert type")
     parser.add_argument("--max-false-alerts-per-hour", type=float,
                         help="Fail above this unexpected-alert rate across the selected alert types")
+    parser.add_argument("--hardhat-worker-confidence", type=float, help="Threshold for one combined worker crop pass")
     parser.add_argument("--hardhat-tile-confidence", type=float, help="Minimum confidence for extra small-head views")
     parser.add_argument("--hardhat-model", type=Path, help="Local compatible ONNX bare-head model")
     parser.add_argument("--hardhat-fallback", type=Path,
@@ -314,7 +317,8 @@ def main():
                           ppe_image_size=args.ppe_image_size, ppe_worker_crops=args.ppe_worker_crops,
                           hardhat_model=args.hardhat_model, person_tile_fallback=args.person_tile_fallback,
                           fall_only_crops=args.fall_only_crops, hardhat_fallback=args.hardhat_fallback,
-                          hardhat_tile_confidence=args.hardhat_tile_confidence)
+                          hardhat_tile_confidence=args.hardhat_tile_confidence,
+                          hardhat_worker_confidence=args.hardhat_worker_confidence)
         if labels is not None:
             labels = validate_labels(labels, report["frames"])
             events, labels = filter_alert_scope(report["events"], labels, args.alert_type, args.detection_class)

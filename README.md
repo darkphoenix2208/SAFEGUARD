@@ -132,6 +132,12 @@ python evaluate_hardhat.py manifest.json buildvision.onnx --hardhat-tile-confide
 
 On 60 additional labeled images the extra views recovered seven more heads. The model still missed 126 of 181. See the [validation details](docs/expanded-validation.md#small-head-localization-on-additional-images).
 
+Set `ppe_detection.hardhat_worker_confidence: 0.40` to inspect up to four worker crops in one additional ONNX pass. This mode uses the person detector's existing worker boxes and records `evidence_view: hardhat_worker_crop` when a crop supplies the alert evidence. Leave `hardhat_tile_confidence` blank when using worker crops. Both video evaluators accept `--hardhat-worker-confidence 0.40`.
+
+```console
+python evaluate_hardhat.py manifest.json buildvision.onnx --person-model yolov8s.pt --hardhat-worker-confidence 0.40
+```
+
 ## Local validation results
 
 The [video regression suite](docs/expanded-validation.md#run-the-sample-videos-as-a-regression-suite) runs labeled online and bundled excerpts through the runtime detector. It checks worker coverage, expected alerts, and unexpected alerts.

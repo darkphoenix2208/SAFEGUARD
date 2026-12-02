@@ -7,12 +7,16 @@ import numpy as np
 
 
 class HardhatDetector:
-    def __init__(self, model_path, confidence_threshold, *, tile_confidence=None):
-        if tile_confidence is not None and (
-            type(tile_confidence) not in (int, float) or not confidence_threshold <= tile_confidence <= 1
-        ):
-            raise ValueError("hardhat_tile_confidence must be between the PPE threshold and 1")
+    def __init__(self, model_path, confidence_threshold, *, tile_confidence=None, worker_confidence=None):
+        for name, threshold in (("tile", tile_confidence), ("worker", worker_confidence)):
+            if threshold is not None and (
+                type(threshold) not in (int, float) or not confidence_threshold <= threshold <= 1
+            ):
+                raise ValueError(f"hardhat_{name}_confidence must be between the PPE threshold and 1")
+        if tile_confidence is not None and worker_confidence is not None:
+            raise ValueError("Choose either hard-hat worker crops or full-frame tiles")
         self.tile_confidence = tile_confidence
+        self.worker_confidence = worker_confidence
         path = Path(model_path)
         if path.suffix.lower() != ".onnx" or not path.is_file():
             raise ValueError("Hard-hat model must be a local .onnx file")
@@ -48,8 +52,11 @@ class HardhatDetector:
         self.class_count = len(names)
         return matches[0]
 
-    def detect(self, frame):
+    def detect(self, frame, people=()):
         events = self._detect_view(frame)
+        if self.worker_confidence is not None:
+            crops = worker_head_evidence(frame, people, self._detect_view, self.worker_confidence)
+            return merge_head_evidence(events, crops)
         if self.tile_confidence is None:
             return events
         return small_head_tiles(frame, events, self._detect_view, self.tile_confidence)
@@ -76,6 +83,10 @@ def small_head_tiles(frame, full_frame_events, infer, confidence):
                     continue
                 candidates.append({**event, "bbox": [left + x, top + y, left + right, top + bottom],
                                    "view": "hardhat_tile"})
+    return merge_head_evidence(full_frame_events, candidates)
+
+
+def merge_head_evidence(full_frame_events, candidates):
     events = list(full_frame_events)
     for event in sorted(candidates, key=lambda item: -item["confidence"]):
         if all(box_iou(event["bbox"], other["bbox"]) < 0.45 for other in events):
@@ -90,6 +101,50 @@ def box_iou(a, b):
     area = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1])
     union = area - intersection
     return intersection / union if union > 0 else 0.0
+
+
+def worker_head_evidence(frame, people, infer, confidence):
+    """Inspect up to four upper-body crops in one extra inference pass."""
+    height, width = frame.shape[:2]
+    canvas = np.full((640, 640, 3), 114, dtype=frame.dtype)
+    cells = []
+    for x1, y1, x2, y2 in sorted(people, key=lambda box: box[3] - box[1]):
+        worker_w, worker_h = x2 - x1, y2 - y1
+        if worker_w < 8 or worker_h < 16:
+            continue
+        left = max(0, int(x1 - worker_w * 0.16))
+        top = max(0, int(y1 - worker_h * 0.10))
+        right = min(width, int(x2 + worker_w * 0.16))
+        bottom = min(height, int(y1 + worker_h * 0.44))
+        if right <= left or bottom <= top:
+            continue
+        x, y = (len(cells) % 2) * 320, (len(cells) // 2) * 320
+        crop_w, crop_h = right - left, bottom - top
+        scale = 304 / max(crop_w, crop_h)
+        resized_w, resized_h = max(1, round(crop_w * scale)), max(1, round(crop_h * scale))
+        x += (320 - resized_w) // 2
+        y += (320 - resized_h) // 2
+        canvas[y:y + resized_h, x:x + resized_w] = cv2.resize(
+            frame[top:bottom, left:right], (resized_w, resized_h),
+        )
+        cells.append((x, y, resized_w, resized_h, left, top, crop_w, crop_h))
+        if len(cells) == 4:
+            break
+    if not cells:
+        return []
+    events = []
+    for event in infer(canvas):
+        if event["confidence"] < confidence:
+            continue
+        x1, y1, x2, y2 = event["bbox"]
+        for x, y, resized_w, resized_h, left, top, crop_w, crop_h in cells:
+            if x <= x1 < x2 <= x + resized_w and y <= y1 < y2 <= y + resized_h:
+                events.append({**event, "bbox": [
+                    left + (x1 - x) * crop_w / resized_w, top + (y1 - y) * crop_h / resized_h,
+                    left + (x2 - x) * crop_w / resized_w, top + (y2 - y) * crop_h / resized_h,
+                ], "view": "hardhat_worker_crop"})
+                break
+    return events
 
 
 def bare_head_evidence(predictions, missing_class, threshold, frame_shape):

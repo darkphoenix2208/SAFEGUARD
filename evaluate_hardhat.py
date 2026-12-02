@@ -8,7 +8,7 @@ import cv2
 from modules.hardhat_detector import HardhatDetector, box_iou
 
 
-def evaluate_images(rows, media_dir, detector):
+def evaluate_images(rows, media_dir, detector, detect_people=None):
     matched = extra = missed = false_images = image_count = negative_images = 0
     for row in rows:
         image = cv2.imread(str(media_dir / Path(row["filepath"]).name))
@@ -20,7 +20,8 @@ def evaluate_images(rows, media_dir, detector):
             if obj["label"] == "head":
                 x, y, w, h = obj["bounding_box"]
                 targets.append([x * width, y * height, (x + w) * width, (y + h) * height])
-        events = sorted(detector.detect(image), key=lambda item: -item["confidence"])
+        predictions = detector.detect(image, detect_people(image)) if detect_people else detector.detect(image)
+        events = sorted(predictions, key=lambda item: -item["confidence"])
         negative_images += not targets
         false_images += bool(events and not targets)
         image_count += 1
@@ -47,12 +48,27 @@ def main():
     parser.add_argument("--media-dir", type=Path, help="Directory containing image basenames")
     parser.add_argument("--confidence", type=float, default=0.30)
     parser.add_argument("--hardhat-tile-confidence", type=float)
+    parser.add_argument("--hardhat-worker-confidence", type=float)
+    parser.add_argument("--person-model", type=Path, help="Local YOLO person checkpoint for worker crops")
     args = parser.parse_args()
     if not 0 < args.confidence <= 1:
         parser.error("Confidence must be greater than zero and at most one")
-    detector = HardhatDetector(args.model, args.confidence, tile_confidence=args.hardhat_tile_confidence)
+    detect_people = None
+    if args.hardhat_worker_confidence is not None:
+        if args.person_model is None or not args.person_model.is_file():
+            parser.error("Worker crops require an existing local --person-model")
+        from ultralytics import YOLO
+
+        person_model = YOLO(str(args.person_model))
+
+        def detect_people(image):
+            result = person_model.predict(image, imgsz=512, conf=0.30, classes=[0], device="cpu", verbose=False)
+            return result[0].boxes.xyxy.cpu().tolist()
+
+    detector = HardhatDetector(args.model, args.confidence, tile_confidence=args.hardhat_tile_confidence,
+                               worker_confidence=args.hardhat_worker_confidence)
     rows = json.loads(args.manifest.read_text(encoding="utf8"))
-    print(json.dumps(evaluate_images(rows, args.media_dir or args.manifest.parent, detector), indent=2))
+    print(json.dumps(evaluate_images(rows, args.media_dir or args.manifest.parent, detector, detect_people), indent=2))
 
 
 if __name__ == "__main__":

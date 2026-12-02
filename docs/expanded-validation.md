@@ -83,5 +83,6 @@ A separate 60-image sample contained 181 annotated bare heads across 30 positive
 | --- | ---: | ---: | ---: | ---: |
 | Full frame | 48 | 133 | 16 | 0/30 |
 | Full frame and four crops | 55 | 126 | 18 | 0/30 |
+| Full frame and a single pass of up to four worker crops | 52 | 129 | 17 | 0/30 |
 
 To reproduce the second sample, exclude the earlier 200 filepaths from the pinned Voxel51 records. With Python 3.13 and a single `random.Random(746325)`, draw 30 rows from the remaining filepath-sorted positive group, then 30 from the remaining filepath-sorted helmet-only group. Use the two image evaluator commands in the README. Source scenes may be related and the checkpoint's training overlap is unknown.

@@ -41,7 +41,7 @@ class Enhanced2A2SDetector:
                  enable_notifications=True, replay=False, device=None,
                  person_image_size=None, ppe_image_size=None, ppe_worker_crops=None,
                  hardhat_model=None, person_tile_fallback=None, fall_only_crops=None, hardhat_fallback=None,
-                 hardhat_tile_confidence=None):
+                 hardhat_tile_confidence=None, hardhat_worker_confidence=None):
         self.cap = cap
 
         # FIX #3 — load per-camera config instead of hardcoded constants
@@ -88,10 +88,13 @@ class Enhanced2A2SDetector:
         hardhat_path = cfg["ppe_detection"].get("hardhat_model_path") if hardhat_model is None else hardhat_model
         tile_confidence = (cfg["ppe_detection"].get("hardhat_tile_confidence")
                            if hardhat_tile_confidence is None else hardhat_tile_confidence)
-        if tile_confidence is not None and not hardhat_path:
-            raise ValueError("Hard-hat tiles require a primary hard-hat ONNX model")
+        worker_confidence = (cfg["ppe_detection"].get("hardhat_worker_confidence")
+                             if hardhat_worker_confidence is None else hardhat_worker_confidence)
+        if (tile_confidence is not None or worker_confidence is not None) and not hardhat_path:
+            raise ValueError("Hard-hat crops require a primary hard-hat ONNX model")
         self.hardhat_detector = HardhatDetector(
             hardhat_path, self.ppe_detector.confidence_threshold, tile_confidence=tile_confidence,
+            worker_confidence=worker_confidence,
         ) if hardhat_path else None
         fallback_path = cfg["ppe_detection"].get("hardhat_fallback_path") if hardhat_fallback is None else hardhat_fallback
         if fallback_path and (not hardhat_path or Path(fallback_path).resolve() == Path(hardhat_path).resolve()):
@@ -374,7 +377,7 @@ class Enhanced2A2SDetector:
                 fall_only=self.fall_only_crops,
             ))
         if self.hardhat_detector is not None and person_boxes:
-            ppe_alerts.extend(self.hardhat_detector.detect(inference_frame))
+            ppe_alerts.extend(self.hardhat_detector.detect(inference_frame, person_boxes))
         if not self.pixelated_preview:
             frame = ppe_frame
         ppe_time = time.perf_counter() - start
