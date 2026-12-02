@@ -22,6 +22,7 @@ from .zone_events import ZoneDwell
 from .zone_analyzer import IDRelinker, ZoneAnalyzer
 from .alert_system import AlertSystem
 from .email_notifications import EmailNotifications
+from .hardhat_detector import HardhatDetector
 from .ppe_detector import PPEDetector, associate_evidence, validate_crop_limit, validate_image_size
 from .risk_scorer import RiskScorer            # FIX #2 — wire RiskScorer
 from .config_loader import get_config          # FIX #3 — load config.yaml
@@ -33,7 +34,7 @@ class Enhanced2A2SDetector:
     
     def __init__(self, cap, camera_id: str = "cam_01", *, alert_path=None,
                  enable_notifications=True, replay=False, device=None,
-                 person_image_size=None, ppe_image_size=None, ppe_worker_crops=None):
+                 person_image_size=None, ppe_image_size=None, ppe_worker_crops=None, hardhat_model=None):
         self.cap = cap
 
         # FIX #3 — load per-camera config instead of hardcoded constants
@@ -66,6 +67,8 @@ class Enhanced2A2SDetector:
             device=self.device,
             image_size=cfg['ppe_detection'].get('image_size', 640) if ppe_image_size is None else ppe_image_size,
         )
+        hardhat_path = cfg["ppe_detection"].get("hardhat_model_path") if hardhat_model is None else hardhat_model
+        self.hardhat_detector = HardhatDetector(hardhat_path, self.ppe_detector.confidence_threshold) if hardhat_path else None
         self.risk_scorer = RiskScorer(config=cfg)    # FIX #2 — wire RiskScorer
 
         # FIX #11 — dedicated lock so stats reads/writes are thread-safe
@@ -326,6 +329,8 @@ class Enhanced2A2SDetector:
             # Keep the extra inference budget bounded even in crowded scenes.
             selected = sorted(person_boxes, key=lambda box: (box[2] - box[0]) * (box[3] - box[1]), reverse=True)
             ppe_alerts.extend(self.ppe_detector.detect_worker_crops(inference_frame, selected[:self.ppe_worker_crops]))
+        if self.hardhat_detector is not None and person_boxes:
+            ppe_alerts.extend(self.hardhat_detector.detect(inference_frame))
         if not self.pixelated_preview:
             frame = ppe_frame
         ppe_time = time.perf_counter() - start

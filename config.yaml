@@ -28,6 +28,7 @@ fall_detection:
   min_consec_frames: 5              # FP guard for fall alerts
 
 ppe_detection:
+  hardhat_model_path: null         # optional local ONNX model for explicit NO-Hardhat evidence
   worker_crops: 0                  # extra worker views per frame, 0 to 4
   image_size: 640                  # test smaller sizes on labeled PPE/fall footage first
   model_path: "weights/ppe_yolov8.pt"

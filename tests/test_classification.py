@@ -138,3 +138,20 @@ def test_worker_crop_restores_frame_coordinates_without_mutating_source():
     assert events == [{"class": "no-hardhat", "bbox": [17, 23, 27, 34],
                       "confidence": 0.8, "view": "worker_crop"}]
     assert not frame.any()
+
+
+def test_hardhat_export_requires_explicit_bare_head_and_merges_duplicates():
+    import numpy as np
+    from modules.hardhat_detector import bare_head_evidence
+
+    predictions = np.array([
+        [320, 320, 160, 480], [160, 160, 200, 220],
+        [40, 40, 60, 60], [80, 80, 60, 60],
+        [0.1, 0.2, 0.9, 0.1],  # hard hat
+        [0.8, 0.7, 0.6, 0.2],  # bare head
+    ])
+    result = bare_head_evidence(predictions, 1, 0.3, (720, 1280, 3))
+    assert len(result) == 1
+    assert result[0]["class"] == "no-hardhat"
+    assert result[0]["bbox"] == [600, 135, 680, 225]
+    assert result[0]["confidence"] == 0.8

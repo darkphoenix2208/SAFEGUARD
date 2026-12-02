@@ -85,13 +85,21 @@ Run the same labeled clip with `--ppe-worker-crops 0` and `--ppe-worker-crops 1`
 
 Set `ppe_detection.worker_crops` from 0 to 4 in a camera profile to try the setting live. The default is 0 because extra inference reduces processing capacity. With a limited budget, larger visible workers are selected first. Compare both accuracy and throughput before enabling it in a deployment.
 
+## Evaluate a dedicated hard-hat model
+
+The optional hard-hat detector uses explicit `NO-Hardhat` evidence from a local 640 × 640 YOLO ONNX export. It uses the same worker association, confidence threshold, and repeated-frame confirmation as the bundled PPE detector. An alert from this model records `evidence_view: hardhat_model`.
+
+Install the optional dependency with `python -m pip install onnxruntime==1.32.0`. Obtain a compatible local ONNX export, set `ppe_detection.hardhat_model_path` in the camera profile, or pass `--hardhat-model path/to/model.onnx` for a single evaluation run.
+
+The local comparison used `best.onnx` from the [pinned construction PPE model release](https://huggingface.co/mancalazure/construction-ppe-safety/blob/70cc801710f246765f70ada7248d9560ec749bb2/best.onnx). Its SHA-256 is `1d5f3cf69883e89ba6e2b3836a0b21623044e9a682f1f00dfbacac97b99baf94`. The model card and the ONNX metadata list different licenses. Check the applicable terms with the publisher before commercial deployment. Safeguard ships the adapter code.
+
 ## Local validation results
 
 | Check | Result |
 | --- | --- |
 | One-minute replay paced at 29.97 FPS through the live capture path | 44 frames processed (0.73 FPS), 1,755 overwritten source frames, 3.95 s p95 displayed-frame age. Tested on an Intel i5-1335U with 512/416 inputs and pixelated preview. |
-| Missing hard hat, bundled scaffolding footage | The 512/416 full-frame pass emitted no PPE alert. The 512/416 crop pass and the 640/640 full-frame pass emitted a missing-vest alert. All three configurations missed the hard hat. |
-| Visible hard hat and vest, bundled construction footage | No PPE alerts over the 45-frame sample with either 512/416 configuration. |
+| Missing hard hat, bundled scaffolding footage | The 512/416 full-frame pass emitted no PPE alert. The 512/416 crop pass and the 640/640 full-frame pass emitted a missing-vest alert. All three configurations missed the hard hat. The optional hard-hat model caught the labeled event at frame 4. |
+| Visible hard hat and vest, bundled construction footage | No PPE alerts over the 45-frame sample with either 512/416 configuration or with the optional hard-hat model. |
 | Staged falls, UR Fall Detection sequences 01 and 02, camera 0 | The 512/416 full-frame pass matched 1 of 2 events. With one worker crop per frame it matched both, with no extra fall alerts in the two excerpts. |
 
 These short checks expose specific failures. They do not establish site-wide accuracy. The staged fall example came from the [UR Fall Detection Dataset](https://fenix.ur.edu.pl/~mkepski/ds/uf.html), by Bogdan Kwolek and Michał Kępski, for local noncommercial evaluation.
