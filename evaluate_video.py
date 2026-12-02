@@ -37,6 +37,17 @@ def score_alerts(events, labels):
     return {"matched": matched, "missed": available, "unexpected": unexpected}
 
 
+def filter_alert_scope(events, labels, alert_types=None, detection_classes=None):
+    """Select alert types and, optionally, exact equipment classes."""
+    types, classes = set(alert_types or ()), set(detection_classes or ())
+
+    def in_scope(item):
+        return ((not types or item["alert_type"] in types)
+                and (not classes or item.get("detection_class") in classes))
+
+    return [event for event in events if in_scope(event)], [label for label in labels if in_scope(label)]
+
+
 def validate_labels(labels, frame_count=None):
     if not isinstance(labels, list):
         raise ValueError("Expected a list of alert windows")
@@ -133,12 +144,14 @@ def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zo
                         "version": zone.get("version", "evaluation"),
                     })
                 durations = []
+                frames_with_people = 0
                 while max_frames is None or detector.frame_count < max_frames:
                     started = perf_counter()
                     ok, frame = capture.read()
                     if not ok:
                         break
                     processed = detector.process_frame(cv2.resize(frame, (detector.frame_width, detector.frame_height)))
+                    frames_with_people += detector.stats["current_people_count"] > 0
                     cv2.imencode(".jpg", processed)
                     durations.append(perf_counter() - started)
                     detector.frame_count += 1
@@ -166,6 +179,7 @@ def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zo
                     "processing_fps": round(len(measured) / sum(measured), 4),
                     "frame_latency_p95_ms": round(sorted(measured)[ceil(.95 * len(measured)) - 1] * 1000, 2),
                     "people_observations": detector.stats["total_detections"],
+                    "frames_with_people": frames_with_people,
                     "alerts_by_type": dict(Counter(event["alert_type"] for event in events)),
                     "events": events, "stage_timings_ms": timings, "warmup_frames": warmup,
                 }
@@ -183,6 +197,8 @@ def main():
     parser.add_argument("--labels", type=Path, help="JSON array of expected alert windows")
     parser.add_argument("--alert-type", action="append",
                         help="Score only this alert type. Repeat to select multiple types.")
+    parser.add_argument("--detection-class", action="append",
+                        help="Score only this exact detection class. Repeat to select multiple classes.")
     parser.add_argument("--zone", type=Path, help="Zone object exported from /api/zone")
     parser.add_argument("--warmup", type=int, default=0)
     parser.add_argument("--cpu-threads", type=int)
@@ -211,8 +227,8 @@ def main():
         torch.set_num_threads(args.cpu_threads)
     if args.max_frames is not None and args.max_frames < 1:
         parser.error("--max-frames must be positive")
-    if args.alert_type and not args.labels:
-        parser.error("--alert-type requires --labels")
+    if (args.alert_type or args.detection_class) and not args.labels:
+        parser.error("Alert type and detection class filters require --labels")
     if args.labels and args.max_frames is not None:
         parser.error("Score labels against a complete clip")
     for target in (args.min_fps, args.max_p95_ms):
@@ -231,6 +247,10 @@ def main():
         zone = json.loads(args.zone.read_text(encoding="utf8")) if args.zone else None
         if args.zone:
             validate_zone(zone)
+        if args.detection_class:
+            scoped_labels = filter_alert_scope([], labels, args.alert_type)[1]
+            if any("detection_class" not in label for label in scoped_labels):
+                raise ValueError("All labels in the selected alert types need detection_class for class-scoped scoring")
         if args.person_image_size is not None:
             validate_image_size(args.person_image_size, "Person model")
         if args.ppe_image_size is not None:
@@ -244,13 +264,11 @@ def main():
                           hardhat_model=args.hardhat_model)
         if labels is not None:
             labels = validate_labels(labels, report["frames"])
-            events = report["events"]
-            if args.alert_type:
-                scope = set(args.alert_type)
-                events = [event for event in events if event["alert_type"] in scope]
-                labels = [label for label in labels if label["alert_type"] in scope]
+            events, labels = filter_alert_scope(report["events"], labels, args.alert_type, args.detection_class)
             score = score_alerts(events, labels)
             report["evaluation"] = {**score, "metrics": event_metrics(score), "alert_types": args.alert_type}
+            if args.detection_class:
+                report["evaluation"]["detection_classes"] = args.detection_class
     except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
     acceptance = acceptance_checks(

@@ -155,3 +155,16 @@ def test_hardhat_export_requires_explicit_bare_head_and_merges_duplicates():
     assert result[0]["class"] == "no-hardhat"
     assert result[0]["bbox"] == [600, 135, 680, 225]
     assert result[0]["confidence"] == 0.8
+
+
+def test_class_scoped_evaluation_scores_only_selected_equipment():
+    from evaluate_video import filter_alert_scope
+
+    hardhat = {"alert_type": "ppe_violation", "detection_class": "no-hardhat"}
+    vest = {"alert_type": "ppe_violation", "detection_class": "no-safety vest"}
+    fall = {"alert_type": "possible_fall", "detection_class": "fall-detected"}
+    events, labels = filter_alert_scope(
+        [hardhat, vest, fall], [vest, hardhat], ["ppe_violation"], ["no-hardhat"],
+    )
+    assert events == labels == [hardhat]
+    assert filter_alert_scope([hardhat, vest], [], detection_classes=["no-hardhat"]) == ([hardhat], [])

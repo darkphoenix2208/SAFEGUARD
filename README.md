@@ -126,6 +126,22 @@ The local comparison used `best.onnx` from the [pinned construction PPE model re
 
 These results cover a few short clips. Site-wide accuracy and sustained throughput still need measurement on the intended camera and hardware. The staged fall clips came from the [UR Fall Detection Dataset](https://fenix.ur.edu.pl/~mkepski/ds/uf.html), by Bogdan Kwolek and Michał Kępski, for local noncommercial evaluation.
 
+### Hard-hat checks across camera conditions
+
+These 20-frame windows used the same pinned ONNX model, 512-pixel person input, 416-pixel PPE input, and pixelated preview. Frame ranges are zero-based and inclusive. Workers can appear in multiple frames, so the observation count is a coverage signal.
+
+| Bundled source | Frames | Person observations | Hard-hat result |
+| --- | --- | ---: | --- |
+| `test_crowd.mp4` | 40–59 | 30 | Missed a visibly unhelmeted worker. |
+| `test_crowd.mp4` | 225–244 | 48 | One missing-hard-hat alert at frame 241 in the dusty scene. This is a scene-level check. |
+| `test_proximity.mp4` | 175–194 | 56 | No missing-hard-hat alert in the sample with visible helmets and overlapping workers. |
+| `test_ppe_closeup.mp4` | 200–219 | 24 | No missing-hard-hat alert in the indoor helmeted sample. |
+| `test_construction.mp4` | 1805–1824 | 20 | No missing-hard-hat alert as a helmeted worker walked away from the camera. |
+| `test_lowlight.mp4` | 105–124 | 0 | Coverage failure. No worker was detected for PPE assessment. |
+| `test_aerial.mp4` | 225–244 | 0 | Coverage failure. The distant workers were too small for PPE assessment at these settings. |
+
+For a helmet-only replay evaluation, label windows with `detection_class: "no-hardhat"` and use `--alert-type ppe_violation --detection-class no-hardhat`. The JSON report includes `frames_with_people`. Before interpreting a quiet alert log, verify that the person detector saw workers during the relevant frames.
+
 ## Storage and maintenance
 
 Zone replay keeps up to roughly five seconds before and three seconds after a trigger, subject to available frames. Evidence is capped at 100 incidents with a seven-day retention window. Deleting a replay leaves the separate JSONL alert record intact. The [system design notes](docs/SYSTEM_DESIGN.md) and [case study](docs/portfolio-case-study.md) provide project background and earlier evaluation results.
