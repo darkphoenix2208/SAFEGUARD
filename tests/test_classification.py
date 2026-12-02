@@ -323,3 +323,13 @@ def test_fall_alert_dedup_requires_recent_spatial_match_and_disappeared_track():
     assert not recent.is_duplicate("1", {"1": different}, 2)
     assert not recent.is_duplicate("0", {"0": old}, 2)
     assert not recent.is_duplicate("1", {"1": replacement}, 4)
+
+
+def test_alert_scoring_reassigns_overlapping_general_and_specific_windows():
+    general = {"alert_type": "ppe_violation", "start_frame": 1, "end_frame": 10}
+    specific = {**general, "detection_class": "no-hardhat", "end_frame": 12}
+    hat = {"alert_type": "ppe_violation", "detection_class": "no-hardhat", "frame_reference": 4}
+    vest = {**hat, "detection_class": "no-safety vest", "frame_reference": 6}
+    score = score_alerts([vest, hat], [general, specific])
+    assert len(score["matched"]) == 2
+    assert not score["missed"] and not score["unexpected"]

@@ -1,6 +1,6 @@
 """Run the dashboard detector on a clip and optionally score labeled alerts."""
 import argparse
-from collections import Counter
+from collections import Counter, deque
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,26 +15,62 @@ from modules.zone_settings import validate_zone
 
 
 def score_alerts(events, labels):
-    """Match each emitted alert to at most one labeled window of the same type."""
-    available = sorted(labels, key=lambda label: label["end_frame"])
-    matched = []
-    unexpected = []
-    for event in sorted(events, key=lambda item: item["frame_reference"]):
-        frame = event["frame_reference"]
-        label = next((window for window in available
-                      if window["alert_type"] == event["alert_type"]
-                      and ("detection_class" not in window or window["detection_class"] == event.get("detection_class"))
-                      and window["start_frame"] <= frame <= window["end_frame"]), None)
-        if label is None:
+    """Find the largest one-to-one assignment of alerts to compatible windows."""
+    events = sorted(events, key=lambda event: event["frame_reference"])
+    labels = sorted(labels, key=lambda label: (label["end_frame"], "detection_class" not in label))
+    windows_by_type = {}
+    for index, label in enumerate(labels):
+        windows_by_type.setdefault(label["alert_type"], []).append(index)
+
+    # Build compatible edges once. Positions distinguish identical label objects.
+    compatible = [
+        [index for index in windows_by_type.get(event["alert_type"], ())
+         if labels[index]["start_frame"] <= event["frame_reference"] <= labels[index]["end_frame"]
+         and ("detection_class" not in labels[index]
+              or labels[index]["detection_class"] == event.get("detection_class"))]
+        for event in events
+    ]
+    event_windows = {}
+    window_owners = {}
+    for root in range(len(events)):
+        pending = deque([root])
+        visited_events = {root}
+        predecessor = {}
+        while pending:
+            event_index = pending.popleft()
+            for window_index in compatible[event_index]:
+                if window_index in predecessor:
+                    continue
+                predecessor[window_index] = event_index
+                owner = window_owners.get(window_index)
+                if owner is None:
+                    # Walk back to the new alert, reassigning earlier alerts along the path.
+                    while window_index is not None:
+                        event_index = predecessor[window_index]
+                        previous = event_windows.get(event_index)
+                        event_windows[event_index] = window_index
+                        window_owners[window_index] = event_index
+                        window_index = previous
+                    pending.clear()
+                    break
+                if owner not in visited_events:
+                    visited_events.add(owner)
+                    pending.append(owner)
+
+    matched, unexpected = [], []
+    for index, event in enumerate(events):
+        if index not in event_windows:
             unexpected.append(event)
-        else:
-            available.remove(label)
-            hit = {"alert_type": event["alert_type"], "frame": frame,
-                   "frames_from_window_start": frame - label["start_frame"]}
-            if "detection_class" in event:
-                hit["detection_class"] = event["detection_class"]
-            matched.append(hit)
-    return {"matched": matched, "missed": available, "unexpected": unexpected}
+            continue
+        label = labels[event_windows[index]]
+        frame = event["frame_reference"]
+        hit = {"alert_type": event["alert_type"], "frame": frame,
+               "frames_from_window_start": frame - label["start_frame"]}
+        if "detection_class" in event:
+            hit["detection_class"] = event["detection_class"]
+        matched.append(hit)
+    missed = [label for index, label in enumerate(labels) if index not in window_owners]
+    return {"matched": matched, "missed": missed, "unexpected": unexpected}
 
 
 def filter_alert_scope(events, labels, alert_types=None, detection_classes=None):
