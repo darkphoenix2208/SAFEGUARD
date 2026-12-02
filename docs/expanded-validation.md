@@ -57,3 +57,5 @@ With worker association enabled on the same 200 images, BuildVision flagged 67 o
 BuildVision can serve as the primary checkpoint and the original hard-hat model as the fallback. The fallback supplies evidence only for a visible worker without a primary missing-hard-hat detection. Both use the camera's configured confidence threshold and the same alert confirmation window.
 
 The combined profile retained the scaffolding alert at frame 4 and both dusty-window alerts at source frames 49 and 241. The second checkpoint adds CPU inference cost, so the mode is opt-in.
+
+In seven replay excerpts, the combined profile produced both expected track alerts in the online mixed-PPE excerpt at source frame 1128. It also preserved all three expected alerts in the original scaffolding and dusty excerpts, with zero missing-hard-hat alerts in the three helmeted comparison excerpts. These are targeted regressions. The single-model localization metrics above remain the relevant measurements for individual head boxes.
