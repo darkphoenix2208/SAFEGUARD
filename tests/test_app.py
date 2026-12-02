@@ -31,6 +31,7 @@ def test_health_check_endpoint(client):
     assert response.status_code == 200
     data = json.loads(response.data)
     assert data['status'] == 'stopped'
+    assert data['processing_fps'] is None
     assert 'timestamp' in data
     assert 'detector_running' in data
 
@@ -143,7 +144,10 @@ def test_monitoring_readiness_tracks_frame_freshness(client, monkeypatch):
     monkeypatch.setattr(server, "detector", camera)
     assert client.get("/readyz").json["status"] == "starting"
     camera.last_frame_at = server.time.monotonic()
-    assert client.get("/readyz").status_code == 200
+    camera.get_processing_fps = lambda: 2.4
+    ready = client.get("/readyz")
+    assert ready.status_code == 200
+    assert ready.json["processing_fps"] == 2.4
     camera.last_frame_at -= 11
     assert client.get("/readyz").status_code == 503
     camera.reconnecting = True

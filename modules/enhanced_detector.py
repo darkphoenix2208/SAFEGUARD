@@ -6,6 +6,7 @@ import torch
 import threading
 import time
 from datetime import datetime
+from collections import deque
 import hashlib
 import logging
 import sqlite3
@@ -75,6 +76,7 @@ class Enhanced2A2SDetector:
         self.processing_failed = False
         self.detection_thread = None
         self._frame_lock = threading.Lock()
+        self._published_frames = deque(maxlen=600)
         
         # Frame management
         self.last_frame_at = None
@@ -174,8 +176,10 @@ class Enhanced2A2SDetector:
             self._stop.clear()
             self.reconnecting = False
             self.processing_failed = False
-            self.last_frame_at = None
-            self.export_jpeg = None
+            with self._frame_lock:
+                self.last_frame_at = None
+                self.export_jpeg = None
+                self._published_frames.clear()
             if hasattr(self.cap, "start"):
                 self.cap.start()
             self.running = True
@@ -262,7 +266,9 @@ class Enhanced2A2SDetector:
                 with self._frame_lock:
                     self.export_frame = processed_frame
                     self.export_jpeg = jpeg.tobytes()
-                    self.last_frame_at = observed_at if observed_at is not None else time.monotonic()
+                    published = time.monotonic()
+                    self.last_frame_at = observed_at if observed_at is not None else published
+                    self._published_frames.append(published)
                     self.reconnecting = False
                     self.processing_failed = False
                 
@@ -360,7 +366,8 @@ class Enhanced2A2SDetector:
             if count >= threshold:
                 self.alert_system.fire(event['type'], event['message'], person_id=person_id,
                                        scope=key, confidence=event['confidence'], consec_frames=count,
-                                       frame_reference=self.frame_count)
+                                       frame_reference=self.frame_count,
+                                       extra={"detection_class": event["class"]})
         self.ppe_frames = confirmations
 
         # 5. Draw tracking information with bounding boxes and IDs
@@ -536,6 +543,17 @@ class Enhanced2A2SDetector:
         # FIX #4 — must return the modified frame (was previously a void function)
         return frame
     
+    def get_processing_fps(self):
+        """Count successfully published frames over a trailing ten-second window."""
+        cutoff = time.monotonic() - 10
+        with self._frame_lock:
+            if not self.running or len(self._published_frames) < 2:
+                return None
+            start = max(self._published_frames[0], cutoff)
+            span = time.monotonic() - start
+            count = sum(published > start for published in self._published_frames)
+            return round(count / span, 2) if span > 0 else None
+
     def get_stream_jpeg(self, max_age=10):
         with self._frame_lock:
             if self.running and self.last_frame_at is not None and time.monotonic() - self.last_frame_at < max_age:

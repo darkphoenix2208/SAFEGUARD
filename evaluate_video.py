@@ -23,13 +23,17 @@ def score_alerts(events, labels):
         frame = event["frame_reference"]
         label = next((window for window in available
                       if window["alert_type"] == event["alert_type"]
+                      and ("detection_class" not in window or window["detection_class"] == event.get("detection_class"))
                       and window["start_frame"] <= frame <= window["end_frame"]), None)
         if label is None:
             unexpected.append(event)
         else:
             available.remove(label)
-            matched.append({"alert_type": event["alert_type"], "frame": frame,
-                            "frames_from_window_start": frame - label["start_frame"]})
+            hit = {"alert_type": event["alert_type"], "frame": frame,
+                   "frames_from_window_start": frame - label["start_frame"]}
+            if "detection_class" in event:
+                hit["detection_class"] = event["detection_class"]
+            matched.append(hit)
     return {"matched": matched, "missed": available, "unexpected": unexpected}
 
 
@@ -44,6 +48,10 @@ def validate_labels(labels, frame_count=None):
         if (not isinstance(kind, str) or not kind.strip() or type(start) is not int
                 or type(end) is not int or not 0 <= start <= end):
             raise ValueError(f"Label {index} needs an alert type and an inclusive frame range")
+        if "detection_class" in label:
+            detection_class = label["detection_class"]
+            if not isinstance(detection_class, str) or not detection_class.strip():
+                raise ValueError(f"Label {index} has an invalid detection_class")
         if frame_count is not None and end >= frame_count:
             raise ValueError(f"Label {index} ends beyond the {frame_count}-frame clip")
     return labels

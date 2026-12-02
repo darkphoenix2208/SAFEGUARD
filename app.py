@@ -1046,8 +1046,10 @@ def index():
                 })
                 .then(health => {
                     showCameraState(health.status);
-                    const text = health.dropped_frames ? health.dropped_frames + ' source frames skipped' : '';
-                    document.getElementById('captureStats').textContent = text;
+                    const details = [];
+                    if (health.processing_fps != null) details.push(health.processing_fps.toFixed(2) + ' processed FPS');
+                    if (health.dropped_frames) details.push(health.dropped_frames + ' source frames skipped');
+                    document.getElementById('captureStats').textContent = details.join(' · ');
                 })
                 .catch(() => showCameraState('offline'));
         }
@@ -1186,7 +1188,9 @@ def health_check():
             state = "healthy" if age < 10 else "stale"
     if getattr(detector, "processing_failed", False) and state in ("starting", "stopped"):
         state = "processing_error"
+    rate = detector.get_processing_fps() if hasattr(detector, "get_processing_fps") else None
     return jsonify({"status": state, "detector_running": running, "camera_initialized": camera_initialized,
+                    "processing_fps": rate,
                     "frame_age_sec": age, "dropped_frames": getattr(detector.cap, "dropped_frames", 0) if hasattr(detector, "cap") else 0, "timestamp": datetime.now().isoformat()}), (503 if request.path == "/readyz" and state != "healthy" else 200), {"Cache-Control": "no-store"}
 
 

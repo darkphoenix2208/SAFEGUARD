@@ -110,3 +110,12 @@ def test_false_alert_rate_uses_clip_duration():
     result = acceptance_checks(report, max_false_alerts_per_hour=59)
     assert result["checks"]["false_alerts_per_hour"]["measured"] == 60
     assert not result["passed"]
+
+
+def test_ppe_label_does_not_match_an_alert_for_a_different_item():
+    labels = [{"alert_type": "ppe_violation", "detection_class": "no-hardhat", "start_frame": 0, "end_frame": 20}]
+    wrong = {"alert_type": "ppe_violation", "detection_class": "no-safety vest", "frame_reference": 5}
+    correct = {**wrong, "detection_class": "no-hardhat", "frame_reference": 10}
+    score = score_alerts([wrong, correct], validate_labels(labels))
+    assert score["unexpected"] == [wrong]
+    assert score["matched"][0]["detection_class"] == "no-hardhat"

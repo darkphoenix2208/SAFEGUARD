@@ -37,7 +37,7 @@ Set `SAFEGUARD_SOURCE` and `SAFEGUARD_OPERATOR_PASSWORD` in the process environm
 python app.py --production
 ```
 
-Production mode starts the configured source automatically, requires the configured PPE checkpoint and class names, and serves HTTP through Waitress on loopback. Put HTTPS in front of Waitress for network access. The authenticated `/readyz` endpoint returns 200 when a processed frame is fresh and 503 while the camera starts, reconnects, stops, goes stale, or encounters a processing error. `/health_check` returns the dashboard status and frame age.
+Production mode starts the configured source automatically, requires the configured PPE checkpoint and class names, and serves HTTP through Waitress on loopback. Put HTTPS in front of Waitress for network access. The authenticated `/readyz` endpoint returns 200 when a processed frame is fresh and 503 while the camera starts, reconnects, stops, goes stale, or encounters a processing error. `/health_check` returns dashboard status, frame age, recent processed FPS, and the number of overwritten source frames. Readiness indicates frame freshness. Use the FPS metric to assess throughput separately.
 
 | Setting | Purpose |
 | --- | --- |
@@ -57,7 +57,7 @@ The YAML configuration selects CPU or CUDA for both YOLO models. A CUDA profile 
 python evaluate_video.py site-clip.mp4 --zone zone.json --labels expected.json --alert-type zone_intrusion --warmup 5
 ```
 
-Export the zone object from `GET /api/zone`. The labels file is a JSON array of objects with `alert_type`, `start_frame`, and `end_frame`. Frame indices start at zero and both endpoints are inclusive. Repeat `--alert-type` to score selected types. Omit it when the labels cover every alert type. Each emitted alert can match one labeled event, and unmatched emissions count against precision. The report includes overall and per-type precision, recall, and F1, plus processing throughput and stage latency. Recorded evaluation processes frames in order and sends no notifications.
+Export the zone object from `GET /api/zone`. The labels file is a JSON array of objects with `alert_type`, `start_frame`, and `end_frame`. Frame indices start at zero and both endpoints are inclusive. For an item-specific PPE label, set `detection_class` to the model class, such as `no-hardhat`. Repeat `--alert-type` to score selected types. Omit it when the labels cover every alert type. Each emitted alert can match one labeled event, and unmatched emissions count against precision. The report includes overall and per-type precision, recall, and F1, plus processing throughput and stage latency. Recorded evaluation processes frames in order and sends no notifications.
 
 Validate with clips from the intended camera covering shifts, lighting, occlusion, and empty scenes. Review alert errors by type, measure sustained speed on the target hardware, and verify recovery after a physical disconnect. The bundled clip and controlled trajectories exercise the pipeline. Site accuracy and real-time capacity still need measurement. Operators should review alerts before acting on them.
 
@@ -78,6 +78,17 @@ On the bundled 60-frame zone excerpt, the 512/416 profile processed 2.76 FPS wit
 To deploy a validated profile, set `person_image_size` and `ppe_detection.image_size` in the camera's YAML configuration. Set `SAFEGUARD_PREVIEW=pixelated` if the evaluation used that preview. Pass the same thread settings to the service with `python app.py --production --cpu-threads 2 --opencv-threads 2`.
 
 For a CUDA comparison, install the CUDA-enabled PyTorch build for the target machine and pass `--device cuda`. This moves both YOLO models to the GPU. MediaPipe pose estimation and OpenCV preview processing still use the CPU. Compare throughput and per-stage latency on the same footage, then use `device: cuda` in the camera profile if the machine meets the deployment target.
+
+## Local validation results
+
+| Check | Result |
+| --- | --- |
+| One-minute replay paced at 29.97 FPS through the live capture path | 44 frames processed (0.73 FPS), 1,755 overwritten source frames, 3.95 s p95 displayed-frame age. Tested on an Intel i5-1335U with 512/416 inputs and pixelated preview. |
+| Missing hard hat, bundled scaffolding footage | The 512/416 profile emitted no PPE alert. The 640/640 profile emitted a missing-vest alert but missed the missing hard hat. |
+| Visible hard hat and vest, bundled construction footage | No PPE alerts over the 45-frame sample using 512/416. |
+| Staged fall, UR Fall Detection sequence 01, camera 0 | The 512/416 profile missed the fall in the tested excerpt. |
+
+These short checks expose specific failures. They do not establish site-wide accuracy. The staged fall example came from the [UR Fall Detection Dataset](https://fenix.ur.edu.pl/~mkepski/ds/uf.html), by Bogdan Kwolek and Michał Kępski, for local noncommercial evaluation.
 
 ## Storage and maintenance
 
