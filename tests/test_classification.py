@@ -261,3 +261,65 @@ def test_hardhat_fallback_only_fills_unambiguous_uncovered_tracks():
         ("2", "no-hardhat"): {**strongest, "view": "hardhat_fallback"},
     }
     assert "view" not in strongest
+
+
+def test_video_suite_reports_unscored_alerts_and_checks_worker_coverage():
+    from evaluate_suite import score_case
+
+    helmet = {"alert_type": "ppe_violation", "detection_class": "no-hardhat", "frame_reference": 5}
+    crowd = {"alert_type": "crowd", "frame_reference": 6}
+    case = {"alert_types": ["ppe_violation"], "detection_classes": ["no-hardhat"],
+            "labels": [{**helmet, "start_frame": 4, "end_frame": 8}], "min_frames_with_people": 5}
+    report = {"events": [helmet, crowd], "frames": 10, "frames_with_people": 8, "processing_fps": 2}
+    result = score_case(case, report)
+    assert result["passed"] and len(result["matched"]) == 1
+    assert result["alerts_by_type"] == {"ppe_violation": 1, "crowd": 1}
+    assert result["events"] == [helmet, crowd]
+    assert not score_case(case, {**report, "frames_with_people": 0})["passed"]
+    assert not score_case({**case, "labels": []}, report)["passed"]
+
+
+def test_video_suite_cannot_count_two_alerts_from_one_track_as_two_workers():
+    from evaluate_suite import score_case
+
+    label = {"alert_type": "ppe_violation", "detection_class": "no-hardhat", "start_frame": 0, "end_frame": 20}
+    case = {"alert_types": ["ppe_violation"], "labels": [label, label], "distinct_tracks": True}
+    events = [{"alert_type": "ppe_violation", "detection_class": "no-hardhat",
+               "frame_reference": frame, "person_id": "1"} for frame in (5, 15)]
+    report = {"events": events, "frames": 21, "frames_with_people": 21, "processing_fps": 3}
+    result = score_case(case, report)
+    assert not result["passed"] and len(result["missed"]) == len(result["unexpected"]) == 1
+    events[1]["person_id"] = "2"
+    assert score_case(case, report)["passed"]
+
+
+def test_prepare_replay_preserves_source_and_rejects_invalid_ranges(tmp_path):
+    from prepare_replays import prepare
+
+    case = {
+        "video": "original.avi",
+        "source": {"path": "original.avi", "start_frame": 0, "end_frame": 2, "stride": 1},
+    }
+    source = tmp_path / "original.avi"
+    source.write_bytes(b"original")
+    with pytest.raises(ValueError, match="distinct"):
+        prepare(case, tmp_path, tmp_path)
+    assert source.read_bytes() == b"original"
+    case["source"]["stride"] = 0
+    with pytest.raises(ValueError, match="frame range"):
+        prepare(case, tmp_path, tmp_path)
+
+
+def test_fall_alert_dedup_requires_recent_spatial_match_and_disappeared_track():
+    from modules.fall_alerts import RecentFallAlerts
+
+    recent = RecentFallAlerts()
+    old = {"bbox": [240, 525, 764, 719]}
+    replacement = {"bbox": [356, 468, 871, 719]}
+    different = {"bbox": [0, 0, 80, 120]}
+    recent.record("0", old["bbox"], 1.6)
+    assert recent.is_duplicate("1", {"1": replacement}, 2)
+    assert not recent.is_duplicate("1", {"0": old, "1": replacement}, 2)
+    assert not recent.is_duplicate("1", {"1": different}, 2)
+    assert not recent.is_duplicate("0", {"0": old}, 2)
+    assert not recent.is_duplicate("1", {"1": replacement}, 4)

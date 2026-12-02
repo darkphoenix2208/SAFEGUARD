@@ -22,6 +22,7 @@ from .zone_events import ZoneDwell
 from .zone_analyzer import IDRelinker, ZoneAnalyzer
 from .alert_system import AlertSystem
 from .email_notifications import EmailNotifications
+from .fall_alerts import RecentFallAlerts
 from .hardhat_detector import HardhatDetector
 from .person_detection import detect_people_in_tiles
 from .ppe_detector import (
@@ -154,6 +155,7 @@ class Enhanced2A2SDetector:
         # Pose cache — avoids running MediaPipe on every person every frame (perf)
         self._pose_cache: dict = {}
         self.ppe_frames = {}
+        self.recent_falls = RecentFallAlerts()
         self.hardhat_observations = {}
         self.ppe_threshold = cfg['ppe_detection']['min_consec_frames']
         self.fall_threshold = cfg['fall_detection']['min_consec_frames']
@@ -243,6 +245,7 @@ class Enhanced2A2SDetector:
             self.active_breaches.clear()
             self._finish_incident_capture()
             self.ppe_frames.clear()
+            self.recent_falls.clear()
             self.hardhat_observations.clear()
             self._pose_cache.clear()
             self.line_counter.object_states.clear()
@@ -425,9 +428,16 @@ class Enhanced2A2SDetector:
             else:
                 confirmed = count >= threshold
             if confirmed:
-                self.alert_system.fire(event['type'], event['message'], person_id=person_id,
-                                       scope=key, confidence=event['confidence'], consec_frames=count,
-                                       frame_reference=self.frame_count, extra=extra)
+                fall = event["type"] == "possible_fall"
+                if fall and self.recent_falls.is_duplicate(person_id, objects_info, video_time):
+                    continue
+                recorded = self.alert_system.fire(
+                    event['type'], event['message'], person_id=person_id, scope=key,
+                    confidence=event['confidence'], consec_frames=count,
+                    frame_reference=self.frame_count, extra=extra,
+                )
+                if fall and recorded:
+                    self.recent_falls.record(person_id, objects_info[person_id]["bbox"], video_time)
         self.ppe_frames = confirmations
 
         # 5. Draw tracking information with bounding boxes and IDs

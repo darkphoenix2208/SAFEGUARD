@@ -1,0 +1,273 @@
+[
+  {
+    "name": "Online construction, two workers with helmets",
+    "video": "data-validation/external-ppe-helmeted.avi",
+    "profile": "hardhat",
+    "alert_types": [
+      "ppe_violation"
+    ],
+    "min_frames_with_people": 25,
+    "labels": [],
+    "detection_classes": [
+      "no-hardhat"
+    ],
+    "distinct_tracks": true,
+    "source": {
+      "path": ".pytest_cache/data-validation/external-ppe.mp4",
+      "start_frame": 80,
+      "end_frame": 139,
+      "stride": 2
+    }
+  },
+  {
+    "name": "Online construction, mixed PPE",
+    "video": "data-validation/external-ppe-mixed.avi",
+    "profile": "hardhat",
+    "alert_types": [
+      "ppe_violation"
+    ],
+    "min_frames_with_people": 25,
+    "labels": [
+      {
+        "alert_type": "ppe_violation",
+        "detection_class": "no-hardhat",
+        "start_frame": 0,
+        "end_frame": 29
+      },
+      {
+        "alert_type": "ppe_violation",
+        "detection_class": "no-hardhat",
+        "start_frame": 0,
+        "end_frame": 29
+      }
+    ],
+    "detection_classes": [
+      "no-hardhat"
+    ],
+    "distinct_tracks": true,
+    "source": {
+      "path": ".pytest_cache/data-validation/external-ppe.mp4",
+      "start_frame": 1120,
+      "end_frame": 1179,
+      "stride": 2
+    }
+  },
+  {
+    "name": "Dusty crowd, intermittent evidence",
+    "video": "coverage-crowd-40.avi",
+    "profile": "hardhat",
+    "alert_types": [
+      "ppe_violation"
+    ],
+    "min_frames_with_people": 15,
+    "labels": [
+      {
+        "alert_type": "ppe_violation",
+        "detection_class": "no-hardhat",
+        "start_frame": 0,
+        "end_frame": 19
+      }
+    ],
+    "detection_classes": [
+      "no-hardhat"
+    ],
+    "distinct_tracks": true,
+    "source": {
+      "path": "test_crowd.mp4",
+      "start_frame": 40,
+      "end_frame": 59,
+      "stride": 1
+    }
+  },
+  {
+    "name": "Scaffolding, missing hard hat",
+    "video": "ppe-positive.avi",
+    "profile": "hardhat",
+    "alert_types": [
+      "ppe_violation"
+    ],
+    "min_frames_with_people": 35,
+    "labels": [
+      {
+        "alert_type": "ppe_violation",
+        "detection_class": "no-hardhat",
+        "start_frame": 0,
+        "end_frame": 44
+      }
+    ],
+    "detection_classes": [
+      "no-hardhat"
+    ],
+    "distinct_tracks": true,
+    "source": {
+      "path": "3078511-hd_1920_1080_30fps.mp4",
+      "start_frame": 160,
+      "end_frame": 204,
+      "stride": 1
+    }
+  },
+  {
+    "name": "Indoor construction, helmeted worker",
+    "video": "ppe-negative.avi",
+    "profile": "hardhat",
+    "alert_types": [
+      "ppe_violation"
+    ],
+    "min_frames_with_people": 35,
+    "labels": [],
+    "detection_classes": [
+      "no-hardhat"
+    ],
+    "distinct_tracks": true,
+    "source": {
+      "path": "test_construction.mp4",
+      "start_frame": 885,
+      "end_frame": 929,
+      "stride": 1
+    }
+  },
+  {
+    "name": "fall-04",
+    "video": "data-validation/fall-04-eval.avi",
+    "profile": "fall",
+    "alert_types": [
+      "possible_fall"
+    ],
+    "min_frames_with_people": 40,
+    "labels": [
+      {
+        "alert_type": "possible_fall",
+        "start_frame": 18,
+        "end_frame": 47
+      }
+    ],
+    "source": {
+      "path": ".pytest_cache/data-validation/fall-04-resumed.zip",
+      "start_frame": 0,
+      "end_frame": 95,
+      "stride": 2
+    }
+  },
+  {
+    "name": "fall-06",
+    "video": "data-validation/fall-06-eval.avi",
+    "profile": "fall",
+    "alert_types": [
+      "possible_fall"
+    ],
+    "min_frames_with_people": 32,
+    "labels": [
+      {
+        "alert_type": "possible_fall",
+        "start_frame": 8,
+        "end_frame": 39
+      }
+    ],
+    "source": {
+      "path": ".pytest_cache/data-validation/fall-06-resumed.zip",
+      "start_frame": 20,
+      "end_frame": 99,
+      "stride": 2
+    }
+  },
+  {
+    "name": "adl-03",
+    "video": "data-validation/adl-03-eval.avi",
+    "profile": "fall",
+    "alert_types": [
+      "possible_fall"
+    ],
+    "min_frames_with_people": 45,
+    "labels": [],
+    "source": {
+      "path": ".pytest_cache/data-validation/adl-03-resumed.zip",
+      "start_frame": 60,
+      "end_frame": 179,
+      "stride": 2
+    }
+  },
+  {
+    "name": "Restricted-zone dwell",
+    "video": "upgrade-validation.avi",
+    "profile": "zone",
+    "alert_types": [
+      "zone_intrusion"
+    ],
+    "min_frames_with_people": 40,
+    "labels": [
+      {
+        "alert_type": "zone_intrusion",
+        "start_frame": 30,
+        "end_frame": 59
+      }
+    ],
+    "zone": {
+      "name": "Central work area",
+      "version": "manual-clip-check",
+      "danger_zone_norm": [
+        [
+          0.35,
+          0.2
+        ],
+        [
+          0.61,
+          0.2
+        ],
+        [
+          0.61,
+          0.78
+        ],
+        [
+          0.35,
+          0.78
+        ]
+      ],
+      "dwell_threshold_sec": 1.0,
+      "min_consec_frames": 8
+    },
+    "source": {
+      "path": "test_proximity.mp4",
+      "start_frame": 0,
+      "end_frame": 59,
+      "stride": 1
+    }
+  },
+  {
+    "name": "Online staged fall 07",
+    "video": "data-validation/fall-07-eval.avi",
+    "profile": "fall",
+    "alert_types": [
+      "possible_fall"
+    ],
+    "min_frames_with_people": 20,
+    "labels": [
+      {
+        "alert_type": "possible_fall",
+        "start_frame": 9,
+        "end_frame": 37
+      }
+    ],
+    "source": {
+      "path": ".pytest_cache/data-validation/fall-07-resumed.zip",
+      "start_frame": 80,
+      "end_frame": 155,
+      "stride": 2
+    }
+  },
+  {
+    "name": "Online everyday activity 05, bending without falling",
+    "video": "data-validation/adl-05-eval.avi",
+    "profile": "fall",
+    "alert_types": [
+      "possible_fall"
+    ],
+    "min_frames_with_people": 20,
+    "labels": [],
+    "source": {
+      "path": ".pytest_cache/data-validation/adl-05-resumed.zip",
+      "start_frame": 90,
+      "end_frame": 161,
+      "stride": 2
+    }
+  }
+]

@@ -121,6 +121,8 @@ To try both checkpoints on the same camera, set `ppe_detection.hardhat_fallback_
 
 ## Local validation results
 
+The [video regression suite](docs/expanded-validation.md#run-the-sample-videos-as-a-regression-suite) runs labeled online and bundled excerpts through the runtime detector. It checks worker coverage, expected alerts, and unexpected alerts.
+
 See the [expanded validation](docs/expanded-validation.md) for the 200-image hard-hat benchmark, the comparison of two ONNX checkpoints, and the additional online video tests.
 
 | Check | Result |

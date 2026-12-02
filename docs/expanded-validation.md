@@ -59,3 +59,18 @@ BuildVision can serve as the primary checkpoint and the original hard-hat model 
 The combined profile retained the scaffolding alert at frame 4 and both dusty-window alerts at source frames 49 and 241. The second checkpoint adds CPU inference cost, so the mode is opt-in.
 
 In seven replay excerpts, the combined profile produced both expected track alerts in the online mixed-PPE excerpt at source frame 1128. It also preserved all three expected alerts in the original scaffolding and dusty excerpts, with zero missing-hard-hat alerts in the three helmeted comparison excerpts. These are targeted regressions. The single-model localization metrics above remain the relevant measurements for individual head boxes.
+
+## Run the sample videos as a regression suite
+
+The [sample manifest](sample-replays.json) defines source frame ranges, alert windows, and minimum worker coverage. It includes the online construction sample, dusty and scaffold footage, staged falls, a non-fall activity excerpt, and a restricted-zone event. Reports retain every alert. The pass/fail checks use the annotated alert classes and windows. For the hard-hat cases, repeat alerts from a single track cannot count as a second worker.
+
+To reproduce from the repository root, keep the external downloads in `.pytest_cache/data-validation/`. Place [Atharion's PPE.mp4](https://github.com/atharion-team/ppe-compliance-dashboard/blob/main/example/PPE.mp4) there as `external-ppe.mp4`. Download camera 0 RGB archives for `fall-04`, `fall-06`, `fall-07`, plus `adl-03` and `adl-05` from the [UR Fall Detection Dataset](https://fenix.ur.edu.pl/~mkepski/ds/uf.html) and name each `<sequence>-resumed.zip`. The other source videos are already in the repository. External video files are kept in the local cache.
+
+```console
+python prepare_replays.py docs/sample-replays.json --source-root . --media-dir .pytest_cache/replays
+python evaluate_suite.py docs/sample-replays.json --media-dir .pytest_cache/replays --hardhat-model path/to/buildvision.onnx --hardhat-fallback path/to/original.onnx
+```
+
+The benchmark uses the same two ONNX checkpoints documented above, a 512-pixel person input, a 416-pixel PPE input, pixelated preview, and one fall-only worker crop for the fall cases. The command writes JSON results and exits with status 1 when a case fails.
+
+The new Fall 07 replay exposed a duplicate alert when the same person acquired a second tracking ID. Safeguard now checks recent fall alerts before sending another. It suppresses a new ID only when the earlier ID is no longer visible, the boxes overlap sufficiently, and the earlier alert was within two seconds. Separate workers with active IDs continue to alert independently.
