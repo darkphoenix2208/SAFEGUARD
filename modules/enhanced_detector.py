@@ -37,7 +37,8 @@ class Enhanced2A2SDetector:
     
     def __init__(self, cap, camera_id: str = "cam_01", *, alert_path=None,
                  enable_notifications=True, replay=False, device=None,
-                 person_image_size=None, ppe_image_size=None, ppe_worker_crops=None, hardhat_model=None, person_tile_fallback=None):
+                 person_image_size=None, ppe_image_size=None, ppe_worker_crops=None,
+                 hardhat_model=None, person_tile_fallback=None, fall_only_crops=None):
         self.cap = cap
 
         # FIX #3 — load per-camera config instead of hardcoded constants
@@ -69,6 +70,11 @@ class Enhanced2A2SDetector:
         self.ppe_worker_crops = validate_crop_limit(
             cfg["ppe_detection"].get("worker_crops", 0) if ppe_worker_crops is None else ppe_worker_crops
         )
+        self.fall_only_crops = (
+            cfg["ppe_detection"].get("fall_only_crops", False) if fall_only_crops is None else fall_only_crops
+        )
+        if type(self.fall_only_crops) is not bool:
+            raise ValueError("fall_only_crops must be true or false")
         self.ppe_detector = PPEDetector(             # FIX #2 — wire PPEDetector
             confidence_threshold=cfg['ppe_detection']['confidence_threshold'],
             model_path=cfg['ppe_detection']['model_path'],
@@ -345,7 +351,10 @@ class Enhanced2A2SDetector:
         if self.ppe_worker_crops:
             # Keep the extra inference budget bounded even in crowded scenes.
             selected = sorted(person_boxes, key=lambda box: (box[2] - box[0]) * (box[3] - box[1]), reverse=True)
-            ppe_alerts.extend(self.ppe_detector.detect_worker_crops(inference_frame, selected[:self.ppe_worker_crops]))
+            ppe_alerts.extend(self.ppe_detector.detect_worker_crops(
+                inference_frame, selected[:self.ppe_worker_crops],
+                fall_only=self.fall_only_crops,
+            ))
         if self.hardhat_detector is not None and person_boxes:
             ppe_alerts.extend(self.hardhat_detector.detect(inference_frame))
         if not self.pixelated_preview:

@@ -93,7 +93,7 @@ class PPEDetector:
             self.model_available = False
             self.model = None
             
-    def detect_worker_crops(self, frame, boxes):
+    def detect_worker_crops(self, frame, boxes, *, fall_only=False):
         """Enlarge workers before inference and map evidence back to frame coordinates."""
         events = []
         frame_height, frame_width = frame.shape[:2]
@@ -108,6 +108,8 @@ class PPEDetector:
                 continue
             crop_events, _ = self.process_frame(frame[top:bottom, left:right], annotate=False, raise_on_error=True)
             for event in crop_events:
+                if fall_only and event["type"] != "possible_fall":
+                    continue
                 a, b, c, d = event["bbox"]
                 events.append({**event, "bbox": [a + left, b + top, c + left, d + top], "view": "worker_crop"})
         return events

@@ -121,7 +121,8 @@ def acceptance_checks(report, *, min_fps=None, min_precision=None, min_recall=No
 
 
 def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zone=None,
-             device=None, person_image_size=None, ppe_image_size=None, ppe_worker_crops=None, hardhat_model=None, person_tile_fallback=None):
+             device=None, person_image_size=None, ppe_image_size=None, ppe_worker_crops=None, hardhat_model=None,
+             person_tile_fallback=None, fall_only_crops=None):
     from modules.enhanced_detector import Enhanced2A2SDetector
 
     capture = cv2.VideoCapture(str(video))
@@ -134,7 +135,7 @@ def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zo
                 capture, camera, alert_path=log, enable_notifications=False, replay=True,
                 device=device, person_image_size=person_image_size, ppe_image_size=ppe_image_size,
                 ppe_worker_crops=ppe_worker_crops, hardhat_model=hardhat_model,
-                person_tile_fallback=person_tile_fallback,
+                person_tile_fallback=person_tile_fallback, fall_only_crops=fall_only_crops,
             )
             try:
                 detector.profile = []
@@ -174,6 +175,7 @@ def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zo
                     "person_tile_fallback": detector.person_tile_fallback,
                     "ppe_image_size": detector.ppe_detector.image_size,
                     "ppe_worker_crops": detector.ppe_worker_crops,
+                    "fall_only_crops": detector.fall_only_crops,
                     "hardhat_model": str(detector.hardhat_detector.model_path) if detector.hardhat_detector else None,
                     "pixelated_preview": pixelated_preview,
                     "ppe_available": detector.ppe_detector.model_available, "zone": detector.zone_settings,
@@ -216,6 +218,8 @@ def main():
     parser.add_argument("--max-false-alerts-per-hour", type=float,
                         help="Fail above this unexpected-alert rate across the selected alert types")
     parser.add_argument("--hardhat-model", type=Path, help="Local compatible ONNX bare-head model")
+    parser.add_argument("--fall-only-crops", action=argparse.BooleanOptionalAction,
+                        help="Accept only possible-fall evidence from extra worker views")
     parser.add_argument("--ppe-worker-crops", type=int, help="Extra enlarged worker views per frame (0 to 4)")
     parser.add_argument("--ppe-image-size", type=int, help="Override the PPE model input size for this run")
     parser.add_argument("--pixelated-preview", action="store_true")
@@ -265,7 +269,8 @@ def main():
                           pixelated_preview=args.pixelated_preview, zone=zone,
                           device=args.device, person_image_size=args.person_image_size,
                           ppe_image_size=args.ppe_image_size, ppe_worker_crops=args.ppe_worker_crops,
-                          hardhat_model=args.hardhat_model, person_tile_fallback=args.person_tile_fallback)
+                          hardhat_model=args.hardhat_model, person_tile_fallback=args.person_tile_fallback,
+                          fall_only_crops=args.fall_only_crops)
         if labels is not None:
             labels = validate_labels(labels, report["frames"])
             events, labels = filter_alert_scope(report["events"], labels, args.alert_type, args.detection_class)

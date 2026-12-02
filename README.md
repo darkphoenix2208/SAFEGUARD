@@ -105,6 +105,8 @@ For a CUDA comparison, install the CUDA-enabled PyTorch build for the target mac
 
 Run the same labeled clip with `--ppe-worker-crops 0` and `--ppe-worker-crops 1`. With crops enabled, the detector runs its full-frame pass and sends an enlarged view of up to the configured number of workers to the PPE and fall checkpoint. It associates the added detections with tracks in the original frame and applies the same confidence and confirmation rules. Alerts record `evidence_view` as `full_frame` or `worker_crop`.
 
+For a fall-focused profile, use `--ppe-worker-crops 1 --fall-only-crops` in the evaluator, or set `worker_crops: 1` and `fall_only_crops: true` under `ppe_detection` in your camera profile. This adds fall evidence from worker views while keeping PPE evidence on the full-frame path.
+
 Set `ppe_detection.worker_crops` from 0 to 4 in a camera profile to try the setting live. The default is 0 because extra inference reduces processing capacity. With a limited budget, larger visible workers are selected first. Compare both accuracy and throughput before enabling it in a deployment.
 
 ## Evaluate a dedicated hard-hat model
@@ -116,6 +118,8 @@ Install the optional dependency with `python -m pip install onnxruntime==1.32.0`
 The local comparison used `best.onnx` from the [pinned construction PPE model release](https://huggingface.co/mancalazure/construction-ppe-safety/blob/70cc801710f246765f70ada7248d9560ec749bb2/best.onnx). Its SHA-256 is `1d5f3cf69883e89ba6e2b3836a0b21623044e9a682f1f00dfbacac97b99baf94`. The model card and the ONNX metadata list different licenses. Check the applicable terms with the publisher before commercial deployment. Safeguard ships the adapter code.
 
 ## Local validation results
+
+See the [expanded validation](docs/expanded-validation.md) for the 200-image hard-hat benchmark, the comparison of two ONNX checkpoints, and the additional online video tests.
 
 | Check | Result |
 | --- | --- |

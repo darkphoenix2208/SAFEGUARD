@@ -203,3 +203,20 @@ def test_hardhat_confirmation_keeps_one_gap_without_combining_workers():
     assert len(history[worker]) == 4
     history = confirm_hardhat_evidence(history, 12, {worker}, 5)
     assert history == {worker: [12]}
+
+
+def test_fall_only_crops_filter_ppe_and_keep_fall_evidence():
+    import numpy as np
+    from modules.ppe_detector import PPEDetector
+
+    detector = PPEDetector.__new__(PPEDetector)
+    detector.process_frame = lambda frame, **kwargs: ([
+        {"type": "ppe_violation", "bbox": [10, 10, 20, 20]},
+        {"type": "possible_fall", "bbox": [10, 10, 20, 20]},
+    ], frame)
+    frame = np.zeros((100, 100, 3), dtype=np.uint8)
+    boxes = [(0, 0, 50, 50)]
+    assert len(detector.detect_worker_crops(frame, boxes)) == 2
+    assert detector.detect_worker_crops(frame, boxes, fall_only=True) == [
+        {"type": "possible_fall", "bbox": [10, 10, 20, 20], "view": "worker_crop"},
+    ]
