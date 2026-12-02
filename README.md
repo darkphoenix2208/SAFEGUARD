@@ -1,6 +1,22 @@
 # Safeguard AI
 
-Safeguard monitors construction-site camera footage for restricted-zone entry, possible falls, and missing personal protective equipment (PPE). Operators can configure a zone, review the evidence around a zone alert, and record a decision. Inference and evidence storage run on the machine hosting the service.
+**Local computer vision for construction-site safety monitoring.** Safeguard flags restricted-zone entry, possible falls, and missing personal protective equipment (PPE) from a camera or recording. Operators can configure a zone, inspect redacted evidence, and record a decision.
+
+[Quick start](#run-locally) · [Deployment](#run-as-a-service) · [Validation results](#local-validation-results) · [System design](docs/SYSTEM_DESIGN.md)
+
+![Safeguard incident workspace showing a pixelated replay with a restricted zone, a selected incident, and the review form](images/incident-review.png)
+
+*The incident workspace shown with a sample review built from bundled footage.*
+
+## From camera to review
+
+```mermaid
+flowchart LR
+    A["Camera or recording"] --> B["Detect and track workers"]
+    B --> C["Evaluate zone, PPE, and fall evidence"]
+    C --> D["Record confirmed alerts"]
+    D --> E["Review redacted zone replay"]
+```
 
 ## What the system does
 
@@ -28,6 +44,12 @@ python app.py
 ```
 
 Open [the dashboard](http://127.0.0.1:8080), select **Start Camera**, then open **Incident replay & zones** to configure a boundary. The default source is `test1.mp4`. The default person checkpoint is `yolov8s.pt`, which Ultralytics can download on first use. For offline deployments, stage the checkpoint locally and set `model_path` in [config.yaml](config.yaml). The repo includes the PPE and pose checkpoints under [weights](weights).
+
+### Try the zone rules in your browser
+
+Open [the guided replay](static/guided-demo.html) locally to try the zone boundary and dwell controls with simulated worker paths. The full application uses a camera frame to draw the polygon and stores redacted evidence for zone alerts.
+
+![Guided zone replay showing a simulated worker path, a restricted area, and dwell controls](images/zone-replay-demo.png)
 
 ## Run as a service
 
@@ -102,7 +124,7 @@ The local comparison used `best.onnx` from the [pinned construction PPE model re
 | Visible hard hat and vest, bundled construction footage | No PPE alerts over the 45-frame sample with either 512/416 configuration or with the optional hard-hat model. |
 | Staged falls, UR Fall Detection sequences 01 and 02, camera 0 | The 512/416 full-frame pass matched 1 of 2 events. With one worker crop per frame it matched both, with no extra fall alerts in the two excerpts. |
 
-These short checks expose specific failures. They do not establish site-wide accuracy. The staged fall example came from the [UR Fall Detection Dataset](https://fenix.ur.edu.pl/~mkepski/ds/uf.html), by Bogdan Kwolek and Michał Kępski, for local noncommercial evaluation.
+These results cover a few short clips. Site-wide accuracy and sustained throughput still need measurement on the intended camera and hardware. The staged fall clips came from the [UR Fall Detection Dataset](https://fenix.ur.edu.pl/~mkepski/ds/uf.html), by Bogdan Kwolek and Michał Kępski, for local noncommercial evaluation.
 
 ## Storage and maintenance
 
