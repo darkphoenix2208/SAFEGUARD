@@ -185,3 +185,21 @@ def test_tile_fallback_maps_and_merges_overlapping_person_boxes():
 
     frame = np.zeros((80, 100, 3), dtype=np.uint8)
     assert detect_people_in_tiles(frame, model, 512, 0, 0.3) == [[42, 10, 58, 70]]
+
+
+def test_hardhat_confirmation_keeps_one_gap_without_combining_workers():
+    from modules.ppe_detector import confirm_hardhat_evidence
+
+    worker = ("1", "no-hardhat")
+    other = ("2", "no-hardhat")
+    hits = [{worker}, {other}, {worker}, {worker}, {worker}, {worker}]
+    history = {}
+    for frame, keys in enumerate(hits):
+        history = confirm_hardhat_evidence(history, frame, keys, 5)
+    assert history[worker] == [0, 2, 3, 4, 5]
+    assert history[other] == [1]
+
+    history = confirm_hardhat_evidence(history, 6, set(), 5)
+    assert len(history[worker]) == 4
+    history = confirm_hardhat_evidence(history, 12, {worker}, 5)
+    assert history == {worker: [12]}

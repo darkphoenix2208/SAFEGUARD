@@ -109,7 +109,7 @@ Set `ppe_detection.worker_crops` from 0 to 4 in a camera profile to try the sett
 
 ## Evaluate a dedicated hard-hat model
 
-The optional hard-hat detector uses explicit `NO-Hardhat` evidence from a local 640 × 640 YOLO ONNX export. It uses the same worker association, confidence threshold, and repeated-frame confirmation as the bundled PPE detector. An alert from this model records `evidence_view: hardhat_model`.
+The optional hard-hat detector uses explicit `NO-Hardhat` evidence from a local 640 × 640 YOLO ONNX export. It uses the same worker association and confidence threshold as the bundled PPE detector. When the optional model is active, hard-hat alerts can tolerate one missed frame. With the default settings, five explicit detections for the same worker must occur within six processed frames. Other PPE and fall alerts keep their existing consecutive-frame rules. An alert from this model records `evidence_view: hardhat_model`. Hard-hat alerts under this rule also record how many observations were used and how many frames they span.
 
 Install the optional dependency with `python -m pip install onnxruntime==1.32.0`. Obtain a compatible local ONNX export, set `ppe_detection.hardhat_model_path` in the camera profile, or pass `--hardhat-model path/to/model.onnx` for a single evaluation run.
 
@@ -132,7 +132,7 @@ These 20-frame windows used the same pinned ONNX model, 512-pixel person input, 
 
 | Bundled source | Frames | Person observations | Hard-hat result |
 | --- | --- | ---: | --- |
-| `test_crowd.mp4` | 40–59 | 30 | Missed a visibly unhelmeted worker. |
+| `test_crowd.mp4` | 40–59 | 30 | The consecutive-frame rule missed the worker. The one-frame tolerance recovered the alert at source frame 49. |
 | `test_crowd.mp4` | 225–244 | 48 | One missing-hard-hat alert at frame 241 in the dusty scene. This is a scene-level check. |
 | `test_proximity.mp4` | 175–194 | 56 | No missing-hard-hat alert in the sample with visible helmets and overlapping workers. |
 | `test_ppe_closeup.mp4` | 200–219 | 24 | No missing-hard-hat alert in the indoor helmeted sample. |

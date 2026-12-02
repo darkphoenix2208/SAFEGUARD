@@ -24,7 +24,9 @@ from .alert_system import AlertSystem
 from .email_notifications import EmailNotifications
 from .hardhat_detector import HardhatDetector
 from .person_detection import detect_people_in_tiles
-from .ppe_detector import PPEDetector, associate_evidence, validate_crop_limit, validate_image_size
+from .ppe_detector import (
+    PPEDetector, associate_evidence, confirm_hardhat_evidence, validate_crop_limit, validate_image_size,
+)
 from .risk_scorer import RiskScorer            # FIX #2 — wire RiskScorer
 from .config_loader import get_config          # FIX #3 — load config.yaml
 
@@ -138,6 +140,7 @@ class Enhanced2A2SDetector:
         # Pose cache — avoids running MediaPipe on every person every frame (perf)
         self._pose_cache: dict = {}
         self.ppe_frames = {}
+        self.hardhat_observations = {}
         self.ppe_threshold = cfg['ppe_detection']['min_consec_frames']
         self.fall_threshold = cfg['fall_detection']['min_consec_frames']
         self.stationary_since = {}
@@ -226,6 +229,7 @@ class Enhanced2A2SDetector:
             self.active_breaches.clear()
             self._finish_incident_capture()
             self.ppe_frames.clear()
+            self.hardhat_observations.clear()
             self._pose_cache.clear()
             self.line_counter.object_states.clear()
             self.line_counter._last_direction.clear()
@@ -297,6 +301,7 @@ class Enhanced2A2SDetector:
                     self.export_jpeg = None
                     self.export_frame = None
                 self.ppe_frames.clear()
+                self.hardhat_observations.clear()
                 consecutive_errors += 1
                 if consecutive_errors >= 10:
                     self.running = False
@@ -382,16 +387,28 @@ class Enhanced2A2SDetector:
         
         pose_time = 0.0
         confirmations = {}
-        for key, event in associate_evidence(ppe_alerts, objects_info).items():
+        evidence = associate_evidence(ppe_alerts, objects_info)
+        if self.hardhat_detector is not None:
+            hardhats = {key for key in evidence if key[1] == "no-hardhat"}
+            self.hardhat_observations = confirm_hardhat_evidence(
+                self.hardhat_observations, self.frame_count, hardhats, self.ppe_threshold,
+            )
+        for key, event in evidence.items():
             person_id, _ = key
             count = self.ppe_frames.get(key, 0) + 1
             confirmations[key] = count
             threshold = self.fall_threshold if event['type'] == 'possible_fall' else self.ppe_threshold
-            if count >= threshold:
+            extra = {"detection_class": event["class"], "evidence_view": event.get("view", "full_frame")}
+            if key in self.hardhat_observations:
+                frames = self.hardhat_observations[key]
+                extra.update(evidence_observations=len(frames), evidence_window_frames=frames[-1] - frames[0] + 1)
+                confirmed = len(frames) >= threshold
+            else:
+                confirmed = count >= threshold
+            if confirmed:
                 self.alert_system.fire(event['type'], event['message'], person_id=person_id,
                                        scope=key, confidence=event['confidence'], consec_frames=count,
-                                       frame_reference=self.frame_count,
-                                       extra={"detection_class": event["class"], "evidence_view": event.get("view", "full_frame")})
+                                       frame_reference=self.frame_count, extra=extra)
         self.ppe_frames = confirmations
 
         # 5. Draw tracking information with bounding boxes and IDs

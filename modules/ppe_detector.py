@@ -51,6 +51,21 @@ def associate_evidence(events, people):
     return associated
 
 
+def confirm_hardhat_evidence(history, frame_number, observed_keys, required):
+    """Keep one missed frame within a window of explicit bare-head observations."""
+    cutoff = frame_number - required
+    recent = {}
+    for key, frames in history.items():
+        kept = [frame for frame in frames if frame >= cutoff]
+        if kept:
+            recent[key] = kept
+    for key in observed_keys:
+        frames = recent.setdefault(key, [])
+        if not frames or frames[-1] != frame_number:
+            frames.append(frame_number)
+    return recent
+
+
 class PPEDetector:
     """
     Real YOLOv8 PPE detection using pretrained weights.
