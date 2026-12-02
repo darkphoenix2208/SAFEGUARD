@@ -23,6 +23,7 @@ from .zone_analyzer import IDRelinker, ZoneAnalyzer
 from .alert_system import AlertSystem
 from .email_notifications import EmailNotifications
 from .hardhat_detector import HardhatDetector
+from .person_detection import detect_people_in_tiles
 from .ppe_detector import PPEDetector, associate_evidence, validate_crop_limit, validate_image_size
 from .risk_scorer import RiskScorer            # FIX #2 — wire RiskScorer
 from .config_loader import get_config          # FIX #3 — load config.yaml
@@ -34,7 +35,7 @@ class Enhanced2A2SDetector:
     
     def __init__(self, cap, camera_id: str = "cam_01", *, alert_path=None,
                  enable_notifications=True, replay=False, device=None,
-                 person_image_size=None, ppe_image_size=None, ppe_worker_crops=None, hardhat_model=None):
+                 person_image_size=None, ppe_image_size=None, ppe_worker_crops=None, hardhat_model=None, person_tile_fallback=None):
         self.cap = cap
 
         # FIX #3 — load per-camera config instead of hardcoded constants
@@ -48,6 +49,12 @@ class Enhanced2A2SDetector:
             cfg.get("person_image_size", 640) if person_image_size is None else person_image_size,
             "Person model",
         )
+
+        self.person_tile_fallback = (
+            cfg.get("person_tile_fallback", False) if person_tile_fallback is None else person_tile_fallback
+        )
+        if type(self.person_tile_fallback) is not bool:
+            raise ValueError("person_tile_fallback must be true or false")
 
         # Core components
         self.yolo_model = None
@@ -312,11 +319,16 @@ class Enhanced2A2SDetector:
             frame = cv2.resize(mosaic, (self.frame_width, self.frame_height), interpolation=cv2.INTER_NEAREST)
         start = time.perf_counter()
         results = self.yolo_model(inference_frame, imgsz=self.person_image_size, verbose=False)[0]
-        person_time = time.perf_counter() - start
         detections = sv.Detections.from_ultralytics(results)
         confident = detections.confidence >= self.confidence_threshold
         people = (detections.class_id == self.person_class_id) & confident
         person_boxes = detections.xyxy[people].astype(int).tolist()
+        if not person_boxes and self.person_tile_fallback:
+            person_boxes = detect_people_in_tiles(
+                inference_frame, self.yolo_model, self.person_image_size,
+                self.person_class_id, self.confidence_threshold,
+            )
+        person_time = time.perf_counter() - start
         machine_mask = np.isin(detections.class_id, self.machine_classes) & confident
         machines = [((x1 + x2) / 2, y2) for x1, _, x2, y2 in detections.xyxy[machine_mask]]
         # Run both models before updating tracking and alert state.

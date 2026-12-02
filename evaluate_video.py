@@ -121,7 +121,7 @@ def acceptance_checks(report, *, min_fps=None, min_precision=None, min_recall=No
 
 
 def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zone=None,
-             device=None, person_image_size=None, ppe_image_size=None, ppe_worker_crops=None, hardhat_model=None):
+             device=None, person_image_size=None, ppe_image_size=None, ppe_worker_crops=None, hardhat_model=None, person_tile_fallback=None):
     from modules.enhanced_detector import Enhanced2A2SDetector
 
     capture = cv2.VideoCapture(str(video))
@@ -134,6 +134,7 @@ def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zo
                 capture, camera, alert_path=log, enable_notifications=False, replay=True,
                 device=device, person_image_size=person_image_size, ppe_image_size=ppe_image_size,
                 ppe_worker_crops=ppe_worker_crops, hardhat_model=hardhat_model,
+                person_tile_fallback=person_tile_fallback,
             )
             try:
                 detector.profile = []
@@ -170,6 +171,7 @@ def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zo
                     "device": detector.device, "person_checkpoint": detector.model_version,
                     "ppe_checkpoint": detector.ppe_detector.model_path,
                     "person_image_size": detector.person_image_size,
+                    "person_tile_fallback": detector.person_tile_fallback,
                     "ppe_image_size": detector.ppe_detector.image_size,
                     "ppe_worker_crops": detector.ppe_worker_crops,
                     "hardhat_model": str(detector.hardhat_detector.model_path) if detector.hardhat_detector else None,
@@ -204,6 +206,8 @@ def main():
     parser.add_argument("--cpu-threads", type=int)
     parser.add_argument("--opencv-threads", type=int)
     parser.add_argument("--device", choices=("cpu", "cuda"), help="Override the camera profile's compute device")
+    parser.add_argument("--person-tile-fallback", action=argparse.BooleanOptionalAction,
+                        help="Retry frames without a person detection in two overlapping tiles")
     parser.add_argument("--person-image-size", type=int, help="Override the person model input size for this run")
     parser.add_argument("--min-fps", type=float, help="Fail below this processing throughput")
     parser.add_argument("--max-p95-ms", type=float, help="Fail above this processing time per frame in milliseconds")
@@ -261,7 +265,7 @@ def main():
                           pixelated_preview=args.pixelated_preview, zone=zone,
                           device=args.device, person_image_size=args.person_image_size,
                           ppe_image_size=args.ppe_image_size, ppe_worker_crops=args.ppe_worker_crops,
-                          hardhat_model=args.hardhat_model)
+                          hardhat_model=args.hardhat_model, person_tile_fallback=args.person_tile_fallback)
         if labels is not None:
             labels = validate_labels(labels, report["frames"])
             events, labels = filter_alert_scope(report["events"], labels, args.alert_type, args.detection_class)

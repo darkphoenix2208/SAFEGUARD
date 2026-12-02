@@ -168,3 +168,20 @@ def test_class_scoped_evaluation_scores_only_selected_equipment():
     )
     assert events == labels == [hardhat]
     assert filter_alert_scope([hardhat, vest], [], detection_classes=["no-hardhat"]) == ([hardhat], [])
+
+
+def test_tile_fallback_maps_and_merges_overlapping_person_boxes():
+    import numpy as np
+    from modules.person_detection import detect_people_in_tiles
+
+    detections = iter(([42, 10, 58, 70], [2, 10, 18, 70]))
+
+    def model(tile, *, imgsz, classes, conf, verbose):
+        assert tile.shape == (80, 60, 3)
+        assert (imgsz, classes, conf, verbose) == (512, [0], 0.3, False)
+        return [SimpleNamespace(boxes=[
+            SimpleNamespace(xyxy=np.array([next(detections)]), conf=np.array([0.8])),
+        ])]
+
+    frame = np.zeros((80, 100, 3), dtype=np.uint8)
+    assert detect_people_in_tiles(frame, model, 512, 0, 0.3) == [[42, 10, 58, 70]]

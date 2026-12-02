@@ -142,6 +142,17 @@ These 20-frame windows used the same pinned ONNX model, 512-pixel person input, 
 
 For a helmet-only replay evaluation, label windows with `detection_class: "no-hardhat"` and use `--alert-type ppe_violation --detection-class no-hardhat`. The JSON report includes `frames_with_people`. Before interpreting a quiet alert log, verify that the person detector saw workers during the relevant frames.
 
+### Recover workers in difficult views
+
+Try `--person-tile-fallback` in the evaluator or set `person_tile_fallback: true` in a camera profile. When full-frame inference finds no person, Safeguard retries with two overlapping views at the same confidence threshold. It maps the detections back to the original frame and merges overlapping boxes before tracking.
+
+| Excerpt | Frames with a person detection, full frame | With tile fallback |
+| --- | ---: | ---: |
+| Low light, frames 105–124 | 0/20 | 20/20 |
+| Aerial, frames 225–244 | 0/20 | 18/20 |
+
+Visual spot checks confirmed worker detections in both samples. Some low-light boxes covered only part of a worker. These counts describe person coverage and do not establish helmet accuracy. The fallback is opt-in because it adds up to two inference passes per frame and can affect zone tracking when a view has limited detail.
+
 ## Storage and maintenance
 
 Zone replay keeps up to roughly five seconds before and three seconds after a trigger, subject to available frames. Evidence is capped at 100 incidents with a seven-day retention window. Deleting a replay leaves the separate JSONL alert record intact. The [system design notes](docs/SYSTEM_DESIGN.md) and [case study](docs/portfolio-case-study.md) provide project background and earlier evaluation results.

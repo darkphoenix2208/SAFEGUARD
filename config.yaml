@@ -4,6 +4,7 @@
 
 global:
   model_path: "yolov8s.pt"
+  person_tile_fallback: false      # retry empty frames in two overlapping views
   person_image_size: 640           # evaluate smaller sizes on distant workers first
   confidence_threshold: 0.30
   person_class_id: 0
