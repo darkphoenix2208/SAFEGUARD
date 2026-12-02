@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Safeguard | Incident review</title>
+<link rel="stylesheet" href="/static/workspace.css">
+<script src="/static/incidents.js" defer></script>
+<header><a href="/">Safeguard</a><nav><a href="/">Live dashboard</a><a href="/static/guided-demo.html">Guided demo</a></nav></header>
+<main>
+  <h1>Incident review</h1>
+  <p>Inspect the footage and decide whether the zone alert was justified.</p>
+  <div class="layout">
+    <section>
+      <div class="toolbar"><h2>Replay</h2><output id="offset"></output></div>
+      <div class="stage" id="replay"><img id="evidence" alt="Redacted incident frame" hidden><p id="empty">Select a zone incident to replay it.</p></div>
+      <div class="toolbar"><button id="play" disabled>Play</button><input type="range" id="scrub" min="0" value="0" aria-label="Replay position" disabled><button id="trigger" disabled>Jump to alert</button></div>
+      <p id="reason"></p>
+      <form id="review" hidden>
+        <label>Decision <select id="verdict" required><option value="">Select a decision</option><option value="confirmed">Confirmed</option><option value="false_alarm">False alarm</option><option value="unclear">Unclear</option></select></label>
+        <label>Review note <textarea id="note" rows="2" maxlength="500"></textarea></label>
+        <div class="toolbar"><button>Save review</button><button type="button" id="delete" class="quiet">Delete evidence</button></div>
+      </form>
+    </section>
+    <section>
+      <div class="toolbar"><h2>Timeline</h2><button id="refresh" class="quiet">Refresh</button></div>
+      <label>Review status <select id="filter"><option value="">All incidents</option><option value="pending">Needs review</option><option value="confirmed">Confirmed</option><option value="false_alarm">False alarm</option><option value="unclear">Unclear</option></select></label>
+      <ol id="timeline"></ol>
+    </section>
+  </div>
+  <section>
+    <div class="toolbar"><h2>Draw your danger zone</h2><button id="preview" class="quiet">Capture current frame</button></div>
+    <p>Click along the perimeter in order. Use the arrow keys and Enter to place points with the keyboard.</p>
+    <canvas id="zone" width="640" height="360" tabindex="0" aria-label="Danger-zone editor"></canvas>
+    <form id="zone-form">
+      <label>Zone name <input id="zone-name" required maxlength="60"></label>
+      <label>Dwell threshold (seconds) <input id="seconds" required type="number" min=".1" max="300" step=".1"></label>
+      <div class="toolbar"><button>Save zone</button><button type="button" id="undo" class="quiet">Undo point</button><button type="button" id="clear" class="quiet">Clear points</button></div>
+    </form>
+  </section>
+  <output id="status" role="status"></output>
+</main>
+</html>

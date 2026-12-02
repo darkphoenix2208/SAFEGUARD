@@ -1,111 +1,167 @@
+# -*- coding: utf-8 -*-
 """
-    # test_app.py
-    Contains unit testing for functions used in the project
+tests/test_app.py
+
+Integration and unit tests for the Safeguard Flask application (app.py).
+Tests all REST endpoints, parameter updates, alert triggering, and dashboard views.
 """
-import cv2
-import sys
-import unittest
-from datetime import datetime, date, timedelta, time
-import tkinter as tk
 
-sys.path.append('..')
-import survilleance.Detector as Detector
-from  GUI import GUI_2A2S
-import survelliance.Email_Alert as Email_Alert
+import json
+import pytest
+from app import app
 
-class TestMySurveillance(unittest.TestCase):
-    def setUp(self):
-        """
-        Return: Void
-        """
-        # Detector testing setup
-        self.cap = cv2.VideoCapture(0)
-        self.mock_Detector = Detector.Detector_2A2S(self.cap)
 
-        # GUI testing setup
-        self.root = tk.Tk()
-        self.mock_GUI = GUI_2A2S(self.root)
-        self.root.mainloop()
+@pytest.fixture
+def client():
+    app.config['TESTING'] = True
+    with app.test_client() as client:
+        yield client
 
-        # email_alert_system testing system
-        self.mock_email_alert_system = Email_Alert.email_alert_system
 
-    # DETECTOR functions ================================================================================================
-    def test_get_curr_date_time(self):
-        """
-        Return: Void
-        """
-        # call function
-        curr_date, curr_time = self.mock_Detector.get_curr_date_time()
+def test_index_route(client):
+    """Test that the main surveillance interface loads successfully."""
+    response = client.get('/')
+    assert response.status_code == 200
+    assert b"Safeguard: AI-Augmented Surveillance System" in response.data
 
-        # find actual time
-        expected_curr_date = date.today()
-        expected_curr_time = datetime.now().strftime("%H:%M:%S")
 
-        # compare the result
-        self.assertEqual(curr_date, expected_curr_date)
-        self.assertEqual(curr_time, expected_curr_time)
+def test_health_check_endpoint(client):
+    """Test the health check endpoint returns valid system status."""
+    response = client.get('/health_check')
+    assert response.status_code == 200
+    data = json.loads(response.data)
+    assert data['status'] == 'stopped'
+    assert 'timestamp' in data
+    assert 'detector_running' in data
 
-    def test_write_motion_logs(self):
-        """
-        Return: Void
-        """
-        # set dummy data
-        self.mock_Detector.last_log_time = datetime.now() - timedelta(minutes=2)
-        self.mock_Detector.motion_logs_path = "./logs/motion_log.txt"
-        
-        # call the function
-        _, frame = self.cap.read()
-        self.mock_Detector.write_motion_logs(frame)
 
-        # Assert that the motion log was written
-        with open("./logs/motion_log.txt", "r") as f:
-            motion_log_entry = f.readline()
-            self.assertRegex(motion_log_entry, r"Motion detected at \d{2}:\d{2}:\d{2} on \d{4}-\d{2}-\d{2}\n")
-        
-        # Check that the last_log_time was updated correctly
-        current_time = datetime.now()
-        self.assertGreaterEqual(current_time, self.mock_Detector.last_log_time)
+def test_analytics_dashboard_route(client):
+    """Test that the analytics dashboard loads with status and controls."""
+    response = client.get('/analytics_dashboard')
+    assert response.status_code == 200
+    assert b"Safeguard Analytics Dashboard" in response.data
 
-    
-    def test_check_isSendingAlert(self):
-        """
-        Return: Void
-        """
-        self.mock_Detector.alert_time_start = "21:00"
-        self.mock_Detector.alert_time_end = "07:00"
 
-        # create a mock 'now' time, then assert True
-        mock_now = time(hour=23, minute=30, second=00)
-        result = self.mock_Detector.check_isSendingAlerts(mock_now)
-        self.assertTrue(result)
+def test_update_parameters_endpoint(client):
+    """Test parameter updates via POST."""
+    payload = {
+        'crowd_threshold': 8,
+        'inactivity_threshold': 180,
+        'blur_faces': True,
+        'show_poses': False
+    }
+    response = client.post(
+        '/update_parameters',
+        data=json.dumps(payload),
+        content_type='application/json'
+    )
+    # If detector is not yet initialized, returns 400 or 200 once initialized
+    assert response.status_code in (200, 400)
 
-        # create a mock time, then assert False
-        mock_now = time(hour=19, minute=30, second=00)
-        result = self.mock_Detector.check_isSendingAlerts(mock_now)
-        self.assertFalse(result)
 
-    # Email Alert functions
-    def test_send_alert_cli_invalid_flag(self):
-        """Tests the function against an invalid argument"""
-        with self.assertRaises(ValueError):
-            self.mock_email_alert_system.send_alert_cli("invalid", "2024-03-08 15:30:00")
+def test_trigger_alert_endpoint(client):
+    """Test manual alert trigger endpoint."""
+    response = client.post('/trigger_alert')
+    assert response.status_code in (200, 400)
 
-    #def test_send_alert_cli(self):
-        #self.mock_email_alert_system.send_alert_cli("motion", "21:30:13")
 
-        #expected_output = ""
+def test_reset_stats_endpoint(client):
+    """Test reset stats endpoint."""
+    response = client.post('/reset_stats')
+    assert response.status_code in (200, 400)
 
-    # GUI functions ================================================================================================
-    # ISSUE: NOT TESTED
-    def test_GUI_toggle_object_detection(self):
-        """
-        Tests GUI.toggle_object_detection() by checking if the value changes after the func call
-        Return: Void
-        """
-        initial_val = self.mock_GUI.set_objectDetectionIsON
-        updated_val = self.mock_GUI.toggle_object_detection()
-        self.assertFalse(initial_val == updated_val)
 
-if __name__ == "__main__":
-    unittest.main()
+def test_export_analytics_endpoint(client):
+    """Test export analytics returns JSON or proper response."""
+    response = client.get('/export_analytics')
+    assert response.status_code in (200, 400)
+
+
+def test_download_logs_endpoint(client):
+    """Test download logs endpoint."""
+    response = client.get('/download_logs')
+    assert response.status_code in (200, 404)
+
+def test_restart_after_emergency_stop(client, monkeypatch):
+    import app as server
+
+    class Camera:
+        running = True
+        last_frame_at = None
+
+        def stop_detection(self):
+            self.running = False
+
+        def start_detection(self):
+            self.running = True
+
+    camera = Camera()
+    monkeypatch.setattr(server, "detector", camera)
+    monkeypatch.setattr(server, "camera_initialized", True)
+    assert client.post("/emergency_stop").status_code == 200
+    assert not camera.running
+    assert client.post("/start_camera").status_code == 200
+    assert camera.running
+
+
+def test_viewer_cannot_stop_camera(client, monkeypatch):
+    monkeypatch.setenv("SAFEGUARD_VIEWER_PASSWORD", "viewer-test")
+    assert client.get("/health_check").status_code == 401
+    auth = ("viewer", "viewer-test")
+    assert client.get("/health_check", auth=auth).status_code == 200
+    assert client.post("/emergency_stop", auth=auth).status_code == 403
+
+def test_incident_workspace_saves_zone_and_reviews(client, monkeypatch, tmp_path):
+    import numpy as np
+    import app as server
+
+    monkeypatch.setenv("SAFEGUARD_DATA_DIR", str(tmp_path))
+    assert client.get("/incidents").status_code == 200
+    points = [[0, 0], [1, 0], [1, 1], [0, 1]]
+    zone = client.put("/api/zone", json={"name": "Loading bay", "dwell_threshold_sec": 2,
+                                        "danger_zone_norm": points})
+    assert zone.status_code == 200
+    assert client.get("/api/zone").json["name"] == "Loading bay"
+    store = server.incident_store()
+    store.append(1, np.zeros((720, 1280, 3), dtype=np.uint8), points, {},
+                 [{"person_id": "9", "zone": zone.json}])
+    key = client.get("/api/incidents").json[0]["id"]
+    route = "/api/incidents/" + key
+    assert client.get(route).json["frames"][0]["offset"] == 0
+    assert client.patch(route, json={"verdict": "confirmed"}).status_code == 200
+    assert client.get("/api/incidents").json[0]["verdict"] == "confirmed"
+    assert client.delete(route).status_code == 200
+    assert client.get(route).status_code == 404
+
+
+def test_monitoring_readiness_tracks_frame_freshness(client, monkeypatch):
+    from types import SimpleNamespace
+    import app as server
+
+    assert client.get("/readyz").status_code == 503
+    camera = SimpleNamespace(running=True, last_frame_at=None, reconnecting=False)
+    monkeypatch.setattr(server, "detector", camera)
+    assert client.get("/readyz").json["status"] == "starting"
+    camera.last_frame_at = server.time.monotonic()
+    assert client.get("/readyz").status_code == 200
+    camera.last_frame_at -= 11
+    assert client.get("/readyz").status_code == 503
+    camera.reconnecting = True
+    assert client.get("/readyz").json["status"] == "reconnecting"
+
+
+def test_stream_admission_releases_capacity_on_disconnect(client, monkeypatch):
+    import threading
+    import app as server
+
+    monkeypatch.setattr(server, "stream_slots", threading.BoundedSemaphore(1))
+    stream = client.get("/video_feed", buffered=False)
+    try:
+        assert stream.status_code == 200
+        assert client.get("/video_feed").status_code == 503
+        assert client.get("/health_check").status_code == 200
+    finally:
+        stream.close()
+    reopened = client.get("/video_feed", buffered=False)
+    assert reopened.status_code == 200
+    reopened.close()

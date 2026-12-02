@@ -38,6 +38,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 sys.path.insert(0, str(BASE_DIR))
 from modules.zone_analyzer import IDRelinker
+from modules.zone_events import ZoneDwell
 
 VIDEO   = str(BASE_DIR / "test_proximity.mp4")
 TRACKER = str(BASE_DIR / "safeguard_botsort.yaml")
@@ -84,7 +85,8 @@ def run(video_path: str, use_relinker: bool):
     fps    = cap.get(cv2.CAP_PROP_FPS) or FPS_ESTIMATE
     dt     = 1.0 / fps
 
-    zone_polygon = (ZONE_POLYGON_FRAC * np.array([width, height])).astype(np.int32)
+    dwell_tracker = ZoneDwell({"danger_zone_norm": ZONE_POLYGON_FRAC,
+                              "dwell_threshold_sec": ALERT_THRESHOLD_S, "min_consec_frames": 1})
 
     model    = YOLO("yolov8s.pt")
     relinker = IDRelinker(spatial_threshold_px=100, time_window_s=2.0, fps=int(fps)) if use_relinker else None
@@ -98,6 +100,9 @@ def run(video_path: str, use_relinker: bool):
         ret, frame = cap.read()
         if not ret:
             break
+
+        # Calculate video timestamp from frame number (not wall-clock time)
+        video_time = frame_num / fps
 
         results = model.track(frame, persist=True, verbose=False, conf=0.25,
                                classes=[PERSON_CLASS], tracker=TRACKER)[0]
@@ -115,7 +120,7 @@ def run(video_path: str, use_relinker: bool):
                 all_raw_ids.add(raw_id)
 
         if use_relinker:
-            remapped = relinker.remap(raw_detections)
+            remapped = relinker.remap(raw_detections, video_time)
             # Capture relink events: when raw_id != canonical_id
             for canon_id, info in remapped.items():
                 raw_id = info.get('raw_id', canon_id)
@@ -125,11 +130,9 @@ def run(video_path: str, use_relinker: bool):
         else:
             effective = raw_detections
 
-        # Accumulate dwell for each effective ID that is inside the zone
-        for eid, info in effective.items():
-            cx, cy = info['centroid']
-            if point_in_polygon(cx, cy, zone_polygon):
-                dwell_per_id[eid] = dwell_per_id.get(eid, 0.0) + dt
+        centers = {track: obj["centroid"] for track, obj in effective.items()}
+        for track, (duration, _, _) in dwell_tracker.update(centers, width, height, video_time).items():
+            dwell_per_id[track] = max(dwell_per_id.get(track, 0.0), duration)
 
         frame_num += 1
 

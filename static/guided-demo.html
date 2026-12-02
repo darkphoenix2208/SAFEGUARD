@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Safeguard | Guided portfolio demo</title>
+<link rel="stylesheet" href="workspace.css">
+<script defer src="guided-demo.js"></script>
+<header><a href="./guided-demo.html">Safeguard</a></header>
+<main>
+<h1>From a zone crossing to evidence</h1>
+<p>Simulated overhead footage. Follow three worker paths and see how the dwell rule handles each one.</p>
+<div class="layout">
+<section>
+<div class="toolbar"><h2>Site replay</h2><output id="clock">0.0 s</output></div>
+<canvas id="site" width="640" height="360" aria-label="Simulated site and worker trajectory"></canvas>
+<div class="toolbar"><button id="start">Play demo</button><input id="seek" aria-label="Video position" type="range" min="0" max="120" value="0"><button id="jump" class="quiet" disabled>Jump to incident</button></div>
+<p id="event" role="status">The amber rectangle is the restricted zone.</p>
+</section>
+<section>
+<h2>Zone settings</h2>
+<label>Dwell threshold <input id="limit" type="number" min=".1" max="4" step=".1" value="2"></label>
+<label>Zone left edge <input id="left" type="range" min="170" max="330" value="250"></label>
+<p>Watch the first worker pass outside, then see a short crossing and a longer stay. Change the zone or threshold to see when the alert fires.</p>
+<ol id="moments"></ol>
+</section>
+</div>
+</main>
+</html>

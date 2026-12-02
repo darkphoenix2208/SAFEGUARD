@@ -12,6 +12,7 @@ import json
 import os
 import logging
 import threading
+import time
 from datetime import datetime, timezone
 from collections import deque
 
@@ -30,13 +31,17 @@ class StructuredAlertLogger:
                  log_file: str = "logs/alerts.jsonl",
                  camera_id: str = "cam_unknown",
                  cooldown_sec: int = 10,
-                 memory_limit: int = 200):
+                 memory_limit: int = 200,
+                 notifications=None, clock=time.monotonic):
         self.log_file = log_file
         self.camera_id = camera_id
         self.cooldown_sec = cooldown_sec
-        self._cooldown_map: dict = {}          # alert_type -> last fire epoch
+        self._cooldown_map: dict = {}
+        self._next_cooldown_cleanup = 0.0          # alert_type -> last fire epoch
         self._memory: deque = deque(maxlen=memory_limit)
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self.notifications = notifications
+        self._clock = clock
         os.makedirs(os.path.dirname(log_file) if os.path.dirname(log_file) else '.', exist_ok=True)
 
     # ── Core API ──────────────────────────────────────────────────
@@ -59,6 +64,7 @@ class StructuredAlertLogger:
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "camera_id": self.camera_id,
             "alert_type": alert_type,
+            "type": alert_type,  # Backwards compatibility for legacy frontend/consumers
             "message": message,
             "confidence": round(confidence, 4) if confidence is not None else None,
             "frame_reference": frame_reference,
@@ -70,15 +76,13 @@ class StructuredAlertLogger:
             record.update(extra)
 
         with self._lock:
-            # Write to JSONL file
-            try:
-                with open(self.log_file, 'a') as f:
-                    f.write(json.dumps(record) + "\n")
-            except OSError as e:
-                logger.error(f"Failed to write alert to {self.log_file}: {e}")
+            with open(self.log_file, 'a', encoding='utf8') as f:
+                f.write(json.dumps(record) + "\n")
 
             # Keep in-memory copy for dashboard
             self._memory.append(record)
+            if self.notifications:
+                self.notifications.enqueue(record)
 
         logger.info(f"ALERT [{self.camera_id}] {alert_type}: {message} "
                     f"(conf={confidence}, frame={frame_reference})")
@@ -89,11 +93,13 @@ class StructuredAlertLogger:
         Returns True and resets cooldown clock if the alert is past cooldown.
         Use track_scope to differentiate per-person cooldowns (e.g., person_id).
         """
-        import time
-        key = f"{alert_type}_{track_scope}"
-        now = time.time()
+        key = (alert_type, track_scope)
+        now = self._clock()
         with self._lock:
-            last = self._cooldown_map.get(key, 0)
+            if now >= self._next_cooldown_cleanup:
+                self._cooldown_map = {k: t for k, t in self._cooldown_map.items() if now - t < self.cooldown_sec}
+                self._next_cooldown_cleanup = now + 60
+            last = self._cooldown_map.get(key, float("-inf"))
             if now - last < self.cooldown_sec:
                 return False
             self._cooldown_map[key] = now
@@ -104,12 +110,23 @@ class StructuredAlertLogger:
         Convenience: check cooldown + log in one call.
         Returns the logged record, or None if suppressed by cooldown.
         """
-        person_id = kwargs.get("person_id", "")
-        if not self.should_fire(alert_type, track_scope=str(person_id)):
-            return None
-        return self.log_alert(alert_type, message, **kwargs)
+        person_id = kwargs.pop("scope", kwargs.get("person_id", ""))
+        scope = str(person_id)
+        with self._lock:
+            if not self.should_fire(alert_type, track_scope=scope):
+                return None
+            try:
+                return self.log_alert(alert_type, message, **kwargs)
+            except Exception:
+                self._cooldown_map.pop((alert_type, scope), None)
+                raise
 
     # ── Dashboard / API helpers ────────────────────────────────────
+
+    def clear_recent(self):
+        with self._lock:
+            self._memory.clear()
+            self._cooldown_map.clear()
 
     def get_recent(self, limit: int = 20) -> list:
         """Return the most recent alerts (for dashboard polling)."""

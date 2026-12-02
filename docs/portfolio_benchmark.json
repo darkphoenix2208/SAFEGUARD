@@ -1,0 +1,62 @@
+{
+  "processor": "Intel64 Family 6 Model 186 Stepping 3, GenuineIntel",
+  "opencv_threads": 2,
+  "face_blur": {
+    "video": "test_proximity.mp4",
+    "camera": "cam_01",
+    "frames": 12,
+    "source_fps": 29.97002997002997,
+    "processing_fps": 0.49,
+    "people_observations": 22,
+    "alerts_by_type": {},
+    "events": [],
+    "stage_timings_ms": {
+      "person_ms": {
+        "median": 381.2,
+        "p95": 504.4
+      },
+      "ppe_ms": {
+        "median": 877.8,
+        "p95": 966.4
+      },
+      "pose_ms": {
+        "median": 0.0,
+        "p95": 163.5
+      },
+      "face_ms": {
+        "median": 653.6,
+        "p95": 714.1
+      }
+    },
+    "warmup_frames": 3
+  },
+  "pixelated": {
+    "video": "test_proximity.mp4",
+    "camera": "cam_01",
+    "frames": 12,
+    "source_fps": 29.97002997002997,
+    "processing_fps": 0.44,
+    "people_observations": 22,
+    "alerts_by_type": {},
+    "events": [],
+    "stage_timings_ms": {
+      "person_ms": {
+        "median": 655.8,
+        "p95": 1847.9
+      },
+      "ppe_ms": {
+        "median": 1271.1,
+        "p95": 2039.7
+      },
+      "pose_ms": {
+        "median": 0.0,
+        "p95": 213.9
+      },
+      "face_ms": {
+        "median": 0.0,
+        "p95": 0.0
+      }
+    },
+    "warmup_frames": 3
+  }
+}

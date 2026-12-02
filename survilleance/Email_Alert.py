@@ -10,12 +10,14 @@ class email_alert_system:
         self.email_address = os.getenv("EMAIL_ADDRESS")
         self.app_password = os.getenv("EMAIL_PASS")
         
-    def send_alert(self, recipient, flag):
+    def send_alert(self, recipient, flag, timestamp=None):
         """
         Send an email to alert the user on motion detection or object detction.
         CAUTION: Sending emails using send_alert() may lead to the sender account being disabled (Google account TOS).
         """
         
+        from datetime import datetime
+        timestamp = timestamp or datetime.now()
         with smtplib.SMTP('smtp.gmail.com', 587) as smtp_conn:
             # identifies with mail server
             smtp_conn.ehlo()

@@ -1,0 +1,90 @@
+{
+  "clip": "test_proximity.mp4",
+  "frame_range": [
+    0,
+    59
+  ],
+  "zone": {
+    "name": "Central work area",
+    "version": "manual-clip-check",
+    "danger_zone_norm": [
+      [
+        0.35,
+        0.2
+      ],
+      [
+        0.61,
+        0.2
+      ],
+      [
+        0.61,
+        0.78
+      ],
+      [
+        0.35,
+        0.78
+      ]
+    ],
+    "dwell_threshold_sec": 1.0,
+    "min_consec_frames": 8
+  },
+  "labels": [
+    {
+      "alert_type": "zone_intrusion",
+      "start_frame": 30,
+      "end_frame": 59
+    }
+  ],
+  "annotation": "Visual annotation of the central bent worker on frames 0, 15, 30, 45, and 60. The target is a scene-level incident window. Other workers and alert types were outside this small check.",
+  "score": {
+    "matched": [
+      {
+        "alert_type": "zone_intrusion",
+        "frame": 30,
+        "frames_from_window_start": 0
+      }
+    ],
+    "missed": [],
+    "unexpected": []
+  },
+  "zone_events": [
+    {
+      "timestamp": "2026-12-02T04:56:51.813352+00:00",
+      "camera_id": "cam_01",
+      "alert_type": "zone_intrusion",
+      "type": "zone_intrusion",
+      "message": "Track 0 stayed in Central work area for 1.00 seconds",
+      "confidence": null,
+      "frame_reference": 30,
+      "person_id": "0",
+      "duration_video_sec": 1.001,
+      "consec_frames": 31,
+      "zone": {
+        "name": "Central work area",
+        "version": "manual-clip-check",
+        "danger_zone_norm": [
+          [
+            0.35,
+            0.2
+          ],
+          [
+            0.61,
+            0.2
+          ],
+          [
+            0.61,
+            0.78
+          ],
+          [
+            0.35,
+            0.78
+          ]
+        ],
+        "dwell_threshold_sec": 1.0,
+        "min_consec_frames": 8
+      },
+      "model": "yolov8s.pt \u00b7 1f47a78bf100",
+      "incident_id": null
+    }
+  ]
+}

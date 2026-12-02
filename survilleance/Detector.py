@@ -11,7 +11,10 @@ import os
 import json
 from collections import defaultdict, deque
 import math
-import pywhatkit as pwk
+
+from modules.zone_events import ZoneDwell
+from modules.centroid_tracker import CentroidTracker
+from modules.config_loader import get_config
 from modules.ppe_detector import PPEDetector
 import time
 from threading import Lock, Thread
@@ -35,6 +38,8 @@ class Detector_2A2S:
         # Thread control
         self.running = False
         self.detection_thread = None
+        self._notification_thread = None
+        self._notification_lock = Lock()
         
         # PARAMETERS: bg subtraction
         self.bg_sub_threshold = 30
@@ -64,7 +69,7 @@ class Detector_2A2S:
         self.objectDetectionIsON = False
         self.obj_scan_duration = 70
         self.obj_scan_time_start = datetime.now()
-        self.model_path = "yolov8n.pt"
+        self.model_path = get_config("cam_01")["model_path"]
 
         # PARAMETERS: Alert system
         self.alert_time_start = "20:00"
@@ -75,6 +80,7 @@ class Detector_2A2S:
         # PARAMETERS: export to GUI/Web
         self.export_frame = None
         self._frame_lock = threading.Lock()
+        self._log_lock = threading.RLock()
         
         # Frame storage for comparison
         self.prev_frame = None
@@ -103,6 +109,10 @@ class Detector_2A2S:
         self.static_object_threshold = 50  # Increased for better stability
         
         # FIXED: Danger Zone Intrusion detection with better parameters
+        self.people_visible = 0
+        self._active_breaches = set()
+        self.zone_tracker = CentroidTracker()
+        self.zone_dwell = ZoneDwell(get_config('cam_01')['zone_intrusion'])
         self.person_tracks = {}
         self.danger_zone_time_threshold = 1.0
         self.danger_zone_area_threshold = 80
@@ -176,8 +186,8 @@ class Detector_2A2S:
             except Exception as e:
                 print(f"Error creating directory {directory}: {e}")
         # PARAMETERS: WhatsApp Alert System - ROBUST IMPLEMENTATION
-        self.whatsapp_enabled = True
-        self.whatsapp_number = "+919967533958"  # Target WhatsApp number
+        self.whatsapp_number = os.getenv("SAFEGUARD_WHATSAPP_NUMBER", "")
+        self.whatsapp_enabled = bool(self.whatsapp_number)
         self.whatsapp_lock = Lock()  # Thread safety for WhatsApp sending
         self.last_whatsapp_alert = {}  # Track last alert times to prevent spam
         self.whatsapp_cooldown = 30  # 5 minutes cooldown between same alert types
@@ -254,6 +264,17 @@ class Detector_2A2S:
             print(f"Error checking alert times: {e}")
             return False
     
+    def queue_whatsapp_alert(self, alert_type, alert):
+        if not self.whatsapp_enabled:
+            return
+        with self._notification_lock:
+            if self._notification_thread and self._notification_thread.is_alive():
+                print(f"Notification suppressed while sender is busy: {alert_type}")
+                return
+            self._notification_thread = Thread(target=self.send_whatsapp_alert,
+                                               args=(alert_type, alert), daemon=True)
+            self._notification_thread.start()
+
     def send_whatsapp_alert(self, alert_type, alert_data):
         """
         ROBUST WhatsApp Alert System using pywhatkit
@@ -300,6 +321,7 @@ class Detector_2A2S:
                         hour = 0
                 
                 # Send WhatsApp message
+                import pywhatkit as pwk
                 pwk.sendwhatmsg(
                     phone_no=self.whatsapp_number,
                     message=message,
@@ -321,6 +343,7 @@ class Detector_2A2S:
                     'status': 'sent'
                 }
                 self.log_analytics_event('whatsapp_alerts', whatsapp_log)
+                return True
                 
         except Exception as e:
             print(f"❌ Error sending WhatsApp alert for {alert_type}: {e}")
@@ -506,7 +529,7 @@ Data: {str(alert_data)[:100]}...
                 self.log_analytics_event('shadow_detections', shadow_event)
                 # Send WhatsApp alert for significant shadow detection - NEW ADDITION
             if self.isSendingAlerts and shadow_pixels > 1000:  # Only for significant shadows
-                self.send_whatsapp_alert('shadow_detection', shadow_event)
+                self.queue_whatsapp_alert('shadow_detection', shadow_event)
             return shadow_mask.astype(np.uint8) * 255, light_change_detected
             
         except Exception as e:
@@ -594,7 +617,7 @@ Data: {str(alert_data)[:100]}...
                     # Send email alert
                     self.send_alert('abandoned_object', alert)
                     # Send WhatsApp alert - NEW ADDITION
-                    self.send_whatsapp_alert('abandoned_object', alert)
+                    self.queue_whatsapp_alert('abandoned_object', alert)
                     
         except Exception as e:
             print(f"Error in abandoned object detection: {e}")
@@ -636,151 +659,25 @@ Data: {str(alert_data)[:100]}...
         return alerts
 
     def detect_danger_zone_intrusion(self, detections, frame):
-        """
-        Detect people in danger zone.
-        Dwell time is computed from self.frame_count / fps — never wall-clock.
-        Alert fires only after MIN_BREACH_FRAMES consecutive in-zone frames (FP guard).
-        """
-        if not self.danger_zone_detection_enabled:
-            return []
-            
-        if not hasattr(detections, 'xyxy') or len(detections.xyxy) == 0:
-            return []
-
-        # Initialise frame-counter-based state dicts on first call
-        if not hasattr(self, '_zone_entry_frame'):
-            self._zone_entry_frame = {}    # person_id -> frame_count at zone entry
-            self._zone_consec      = {}    # person_id -> consecutive in-zone frames
-            self._zone_fps         = 30.0  # default; overwritten when cap fps is known
-            try:
-                fps = self.cap.get(cv2.CAP_PROP_FPS)
-                if fps and fps > 0:
-                    self._zone_fps = fps
-            except Exception:
-                pass
-
-        MIN_BREACH_FRAMES = 8  # configurable: consec frames before alert fires
-
-        current_time = datetime.now()
-        zone_intrusion_alerts = []
-        
-        try:
-            # Collect person detections
-            people_detections = []
-            for i, bbox in enumerate(detections.xyxy):
-                class_id = detections.class_id[i] if i < len(detections.class_id) else 0
-                if class_id == 0:  # Person
-                    people_detections.append((bbox, i))
-            
-            current_people = {}
-            active_zone_ids = set()
-            
-            for bbox, detection_idx in people_detections:
-                center_x = float((bbox[0] + bbox[2]) / 2)
-                center_y = float((bbox[1] + bbox[3]) / 2)
-                
-                # Find matching existing person by centroid distance
-                matched_id = None
-                min_distance = float('inf')
-                
-                for person_id, person_data in self.person_tracks.items():
-                    if len(person_data['positions']) > 0:
-                        last_pos = person_data['positions'][-1]
-                        distance = math.sqrt(
-                            (center_x - last_pos[0])**2 + 
-                            (center_y - last_pos[1])**2
-                        )
-                        if distance < min_distance and distance < 100:
-                            min_distance = distance
-                            matched_id = person_id
-                
-                if matched_id:
-                    self.person_tracks[matched_id]['positions'].append((center_x, center_y))
-                    self.person_tracks[matched_id]['last_seen'] = current_time
-                    current_people[matched_id] = self.person_tracks[matched_id]
-                    
-                    # ── Dwell time: video-time only (frame count / fps) ──
-                    if matched_id not in self._zone_entry_frame:
-                        self._zone_entry_frame[matched_id] = self.frame_count
-                        self._zone_consec[matched_id] = 1
-                    else:
-                        self._zone_consec[matched_id] = self._zone_consec.get(matched_id, 0) + 1
-
-                    active_zone_ids.add(matched_id)
-                    entry_frame = self._zone_entry_frame[matched_id]
-                    dwell_video_sec = (self.frame_count - entry_frame) / self._zone_fps
-                    consec = self._zone_consec[matched_id]
-
-                    positions = list(self.person_tracks[matched_id]['positions'])
-                    
-                    # Alert requires: video dwell >= threshold AND consec >= MIN_BREACH_FRAMES
-                    if (dwell_video_sec > self.danger_zone_time_threshold
-                            and consec >= MIN_BREACH_FRAMES
-                            and len(positions) > 5):
-                        xs = [pos[0] for pos in positions]
-                        ys = [pos[1] for pos in positions]
-                        area_covered = (max(xs) - min(xs)) * (max(ys) - min(ys))
-                        
-                        if area_covered < self.danger_zone_area_threshold:
-                            alert_data = {
-                                'type': 'danger_zone_intrusion',
-                                'person_id': matched_id,
-                                'duration_video_sec': float(dwell_video_sec),
-                                'consec_frames': consec,
-                                'area_covered': float(area_covered),
-                                'center': [center_x, center_y],
-                                'timestamp': current_time.isoformat()
-                            }
-                            zone_intrusion_alerts.append(alert_data)
-                            print(f"Danger Zone Intrusion: {matched_id} "
-                                  f"dwell={dwell_video_sec:.2f}s video-time "
-                                  f"({consec} consec frames)")
-                else:
-                    # New person
-                    self.person_id_counter += 1
-                    person_id = f"person_{self.person_id_counter}"
-                    current_people[person_id] = {
-                        'positions': deque([(center_x, center_y)], maxlen=100),
-                        'first_seen': current_time,
-                        'last_seen': current_time
-                    }
-                    self._zone_entry_frame[person_id] = self.frame_count
-                    self._zone_consec[person_id] = 1
-                    active_zone_ids.add(person_id)
-            
-            # Preserve tracks seen < 1 second ago (1s * fps frames tolerance)
-            frames_tolerance = int(1.0 * self._zone_fps)
-            for k, v in self.person_tracks.items():
-                if k not in current_people:
-                    frames_since = self.frame_count - self._zone_entry_frame.get(k, self.frame_count)
-                    if frames_since <= frames_tolerance:
-                        current_people[k] = v
-                        active_zone_ids.add(k)
-            
-            # Reset consec counter for people who left zone this frame
-            for tid in list(self._zone_consec.keys()):
-                if tid not in active_zone_ids:
-                    self._zone_consec.pop(tid, None)
-                    self._zone_entry_frame.pop(tid, None)
-
-            # Prune stale tracks (missing > 4 seconds video-time)
-            stale_frames = int(4.0 * self._zone_fps)
-            self.person_tracks = {
-                k: v for k, v in current_people.items()
-                if (self.frame_count - self._zone_entry_frame.get(k, self.frame_count)) < stale_frames
-            }
-            
-            # Log alerts
-            for alert in zone_intrusion_alerts:
-                self.log_analytics_event('zone_intrusion_events', alert)
+        boxes = [box for box, cls in zip(detections.xyxy, detections.class_id) if cls == 0]
+        tracks = self.zone_tracker.update(boxes)
+        self.person_tracks = tracks
+        centers = {key: obj["centroid"] for key, obj in tracks.items()}
+        fps = self.cap.get(cv2.CAP_PROP_FPS) or 30
+        height, width = frame.shape[:2]
+        events = self.zone_dwell.update(centers, width, height, self.frame_count / fps)
+        alerts = []
+        for track, (seconds, frames, breach) in events.items():
+            if breach and track not in self._active_breaches:
+                event = {"type": "danger_zone_intrusion", "person_id": track, "center": centers[track],
+                         "duration_video_sec": seconds, "consec_frames": frames,
+                         "timestamp": datetime.now().isoformat()}
+                self.log_analytics_event("zone_intrusion_events", event)
+                alerts.append(event)
                 if self.isSendingAlerts:
-                    self.send_alert('danger_zone_intrusion', alert)
-                    
-        except Exception as e:
-            print(f"Error in danger_zone_intrusion detection: {e}")
-            
-        return zone_intrusion_alerts
-
+                    self.send_alert("danger_zone_intrusion", event)
+        self._active_breaches = {track for track, (_, _, breach) in events.items() if breach}
+        return alerts
 
     def detect_suspicious_objects(self, detections, frame):
         """
@@ -959,7 +856,7 @@ Data: {str(alert_data)[:100]}...
                 self.log_analytics_event('fall_detections', alert)
                 if self.isSendingAlerts:
                     # Send WhatsApp alert - NEW ADDITION
-                    self.send_whatsapp_alert('fall_detection', alert)
+                    self.queue_whatsapp_alert('fall_detection', alert)
                     
         except Exception as e:
             print(f"Error in fall detection: {e}")
@@ -967,97 +864,33 @@ Data: {str(alert_data)[:100]}...
         return fall_alerts
 
     def log_analytics_event(self, event_type, data):
-        """
-        FIXED: Log analytics events with proper error handling
-        """
-        try:
-            # Add to in-memory storage
+        with self._log_lock:
+            self._append_log(self.analytics_logs_path, data, 1000)
             if event_type in self.analytics_data:
                 self.analytics_data[event_type].append(data)
-            
-            # Write to file with robust error handling
-            try:
-                # Ensure the file exists and is valid JSON
-                if os.path.exists(self.analytics_logs_path):
-                    try:
-                        with open(self.analytics_logs_path, 'r') as f:
-                            content = f.read().strip()
-                            if content:
-                                logs = json.loads(content)
-                                if not isinstance(logs, list):
-                                    logs = []
-                            else:
-                                logs = []
-                    except (json.JSONDecodeError, IOError):
-                        logs = []
-                else:
-                    logs = []
-                
-                logs.append(data)
-                
-                # Keep only last 1000 events
-                if len(logs) > 1000:
-                    logs = logs[-1000:]
-                
-                with open(self.analytics_logs_path, 'w') as f:
-                    json.dump(logs, f, indent=2, default=str)
-                    
-            except Exception as file_error:
-                print(f"Error writing to analytics log file: {file_error}")
-                
-        except Exception as e:
-            print(f"Error logging analytics event: {e}")
+
+    def _append_log(self, path, entry, limit):
+        try:
+            with open(path, encoding="utf8") as source:
+                records = json.load(source)
+        except FileNotFoundError:
+            records = []
+        if not isinstance(records, list):
+            raise ValueError("Unexpected event log format")
+        records.append(entry)
+        temporary = path + ".tmp"
+        with open(temporary, "w", encoding="utf8") as target:
+            json.dump(records[-limit:], target, default=str)
+        os.replace(temporary, path)
 
     def send_alert(self, alert_type, alert_data):
-        """
-        FIXED: Send alert with proper error handling
-        """
-        try:
-            # Send email alert
-            self.user_alerter.send_alert_cli(alert_type, datetime.now(), alert_data)
-            
-            # Log alert
-            alert_log = {
-                'timestamp': datetime.now().isoformat(),
-                'type': alert_type,
-                'data': alert_data,
-                'status': 'sent'
-            }
-            
-            self.analytics_data['alerts_sent'].append(alert_log)
-            
-            # Write to alerts log file
-            try:
-                if os.path.exists(self.alerts_logs_path):
-                    try:
-                        with open(self.alerts_logs_path, 'r') as f:
-                            content = f.read().strip()
-                            if content:
-                                alerts = json.loads(content)
-                                if not isinstance(alerts, list):
-                                    alerts = []
-                            else:
-                                alerts = []
-                    except (json.JSONDecodeError, IOError):
-                        alerts = []
-                else:
-                    alerts = []
-                
-                alerts.append(alert_log)
-                
-                # Keep only last 500 alerts
-                if len(alerts) > 500:
-                    alerts = alerts[-500:]
-                
-                with open(self.alerts_logs_path, 'w') as f:
-                    json.dump(alerts, f, indent=2, default=str)
-                    
-            except Exception as file_error:
-                print(f"Error writing to alerts log file: {file_error}")
-                
-        except Exception as e:
-            pass
-    
+        record = {"timestamp": datetime.now().isoformat(), "type": alert_type,
+                  "data": alert_data, "status": "recorded"}
+        with self._log_lock:
+            self._append_log(self.alerts_logs_path, record, 500)
+            self.analytics_data["alerts_sent"].append(record)
+        return record
+
     def get_analytics_data(self):
         """
         FIXED: Get analytics data with robust error handling
@@ -1076,6 +909,7 @@ Data: {str(alert_data)[:100]}...
                 'current_stats': {
                     'abandoned_objects_count': len(self.abandoned_objects),
                     'person_tracks_count': len(self.person_tracks),
+                    'people_visible': self.people_visible,
                     'suspicious_objects_count': len(self.suspicious_objects),
                     'frame_count': self.frame_count,
                     'detection_enabled': {
@@ -1232,6 +1066,9 @@ Data: {str(alert_data)[:100]}...
                         # Run YOLO detection
                         results = self.model(frame, verbose=False, conf=0.3)[0]
                         detections = sv.Detections.from_ultralytics(results)
+                        if self.danger_zone_detection_enabled:
+                            all_alerts.extend(self.detect_danger_zone_intrusion(detections, frame))
+                        self.people_visible = int(np.sum(detections.class_id == 0))
 
                         if len(detections.class_id) > 0:
                             objects_detected = [self.object_classes_id.get(i, f"Unknown_{i}") for i in detections.class_id]
@@ -1253,9 +1090,7 @@ Data: {str(alert_data)[:100]}...
                                 abandoned_alerts = self.detect_abandoned_objects(detections, frame)
                                 all_alerts.extend(abandoned_alerts)
                             
-                            if self.danger_zone_detection_enabled:
-                                zone_intrusion_alerts = self.detect_danger_zone_intrusion(detections, frame)
-                                all_alerts.extend(zone_intrusion_alerts)
+
                             
                             if self.suspicious_object_detection_enabled:
                                 suspicious_alerts = self.detect_suspicious_objects(detections, frame)
@@ -1287,7 +1122,7 @@ Data: {str(alert_data)[:100]}...
                             frame = self.boxAnnotator.annotate(
                                 scene=frame,
                                 detections=detections,
-                                labels=labels
+
                             )
                         
                         # Draw advanced analytics overlays
@@ -1418,7 +1253,7 @@ Data: {str(alert_data)[:100]}...
                         radius = int(50 + 20 * abs(math.sin(self.frame_count * 0.15)))
                         cv2.circle(frame, (int(center[0]), int(center[1])), radius, (255, 0, 255), 3)
                         cv2.circle(frame, (int(center[0]), int(center[1])), 5, (255, 0, 255), -1)
-                        text = f"DANGER ZONE INTRUSION: {alert.get('duration', 0):.0f}s"
+                        text = f"DANGER ZONE INTRUSION: {alert.get('duration_video_sec', 0):.0f}s"
                         cv2.putText(frame, text, (int(center[0])-60, int(center[1])-radius-10), 
                                   cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 255), 2)
                                   

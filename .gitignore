@@ -32,3 +32,7 @@ Thumbs.db
 .coverage
 .pytest_cache/
 logs/*.jsonl
+# Runtime output and local release bundles
+logs/
+PyWhatKit_DB.txt
+release/

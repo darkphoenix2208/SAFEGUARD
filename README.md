@@ -1,106 +1,46 @@
-# 🚧 Safeguard AI
+# Safeguard AI
 
-**Redefining construction site safety through Physical AI and smart surveillance.**
+Safeguard is a local construction-site video analysis project. The main dashboard runs a person detector, PPE detector and pose landmarker on recorded footage or a camera. It displays observed people and entry/exit counts and records confirmed events to `logs/alerts.jsonl`.
 
-Safeguard transforms passive CCTV cameras into intelligent, proactive safety wardens. Built for the **Physical AI** track (Kaya AI Hackathon), it utilizes real-time computer vision to monitor construction sites, analyze worker interactions with their physical environment, and issue instant alerts to prevent accidents before they happen.
+## Portfolio demo
 
----
+The separate `Safeguard-Walkthrough.mp4` is a 72-second captioned introduction with redacted detector evidence. Open `static/guided-demo.html` directly in a browser to try the simulated site. Change the zone and dwell threshold, play the scenario, and jump to an alert. Start the Flask dashboard for real inference and choose **Incident replay & zones** to draw a polygon over a camera snapshot, review recorded incidents, and save a decision.
 
-## 🏗️ System Architecture
+Each new zone incident keeps the threshold, polygon version, triggering track, and model checksum. Evidence uses heavily pixelated frames with zone and track overlays. The archive contains up to about five seconds of available lead-up and three seconds after the trigger, depending on capture rate and continuity. Evidence and review decisions are stored locally for up to seven days, with a cap of 100 incidents. Operators can delete an individual replay. Ordinary alert logging uses its existing retention and is separate from evidence deletion.
 
-The following diagram illustrates how video feeds are processed through our multi-threaded AI pipeline:
+See [the portfolio case study](docs/portfolio-case-study.md) for experiment results and the walkthrough.
 
-```mermaid
-graph TD
-    A[CCTV Camera / Video Feed] --> B(Flask Backend)
-    
-    subgraph AI Processing Pipeline
-        B --> C{YOLOv8 Engine}
-        C --> D[Detection: Workers & Machinery]
-        D --> E[BoT-SORT Tracker]
-        
-        E --> F[IDRelinker Module]
-        F --> G[Zone Analyzer]
-        G --> H{Dwell Time > 3s?}
-        
-        B --> I{MediaPipe Engine}
-        I --> J[Posture Classifier]
-        J --> K{Fall Detected?}
-    end
-    
-    H -- Yes --> L(Alert System)
-    K -- Yes --> L
-    
-    subgraph Outputs
-        L --> M[Twilio SMS / WhatsApp]
-        B --> N[Annotated Video Stream]
-        N --> O[React Dashboard]
-    end
-    
-    style A fill:#2d3748,stroke:#4a5568,color:#fff
-    style B fill:#2b6cb0,stroke:#2c5282,color:#fff
-    style L fill:#c53030,stroke:#9b2c2c,color:#fff
-    style O fill:#319795,stroke:#285e61,color:#fff
-```
+## Run the included demo
 
----
+Extract the entire release into one folder. Install Python 3.13, open the project folder, and run `setup_and_run.bat` on Windows or `bash setup_and_run.sh` on Linux. Select option 1 and open http://127.0.0.1:8080. The default source is the bundled `test1.mp4`. The first setup downloads Python dependencies. Model weights are included in the release archive.
 
-## 🎯 Problem & Inspiration
+To use an existing Python environment, install `documentations/requirements.txt` and run `python app.py` from the project root. Set `SAFEGUARD_SOURCE` to a file, a camera index such as 0, or a video stream URL. Select a camera profile using `SAFEGUARD_CAMERA_ID`. The default profile is `cam_01`.
 
-Construction sites are inherently dangerous environments. Despite strict safety protocols, human oversight is limited. Accidents involving heavy machinery, falls, and unauthorized access to hazardous zones are far too common. Safeguard acts as an automated, always-on safety officer that understands the spatial context of a construction site.
+## Events and models
 
----
+- The main path uses YOLO person detections with centroid association, the local PPE checkpoint and a MediaPipe pose model. The PPE checkpoint also emits possible fall detections. PPE and possible fall events require repeated observations associated with a visible person.
+- The live servers and offline demo use the polygon and continuous dwell rule in `modules/zone_events.py`. Leaving the polygon or losing the observation resets dwell. Different tracking algorithms can still yield different IDs.
+- Edit the normalized polygon and thresholds in `config.yaml`. The main risk indicator combines measured zone dwell and time of day. Optional machinery distance requires a camera-specific scale calibrated at the processing resolution. A constant scale is appropriate only over a calibrated region. The risk indicator is a heuristic.
+- The alternate motion dashboard runs via `python app2.py` at http://127.0.0.1:5000. Local events and external delivery are separate. Optional WhatsApp sending requires pywhatkit, a signed-in desktop browser and an explicitly configured recipient in `SAFEGUARD_WHATSAPP_NUMBER`.
+- Both services bind to loopback. For authenticated local access, set `SAFEGUARD_OPERATOR_PASSWORD` and optionally `SAFEGUARD_VIEWER_PASSWORD` before starting the service. The usernames are `operator` and `viewer`. Basic authentication requires HTTPS for network deployments. Do not expose an unauthenticated loopback service through a reverse proxy.
+- The React landing page and directory are optional. From each folder under `frontend`, run `npm ci` then `npm run dev`. The landing page runs on port 3000 and the directory on 3001. The directory supports `VITE_SAFETY_URL` and `VITE_MOTION_URL`.
 
-## 🧠 Core Features
+## Camera recovery and email
 
-### 1. Danger Zone Intrusion
-Flags workers who linger near live machinery, crane swing radii, or excavation pits for too long. Uses a custom **ID Relinking** algorithm to maintain dwell-time continuity even through physical occlusions.
+The main dashboard clears the old frame and live people count after a failed read. Recorded clips rewind. Live sources reopen automatically, with pauses that increase up to four seconds between attempts. Emergency Stop interrupts the retry delay. Live acquisition keeps the latest unread frame and counts overwritten frames. Recorded evaluation processes each frame in order. For independent camera processes, assign each one its own `SAFEGUARD_SOURCE`, `SAFEGUARD_CAMERA_ID`, `SAFEGUARD_PORT` and `SAFEGUARD_DATA_DIR`.
 
-### 2. Heavy Machinery & Personnel Detection
-Powered by YOLOv8 (`yolov8s.pt`), Safeguard identifies excavators, trucks, and site personnel in real-time, even in cluttered environments.
+To enable email on the main dashboard, set `SAFEGUARD_SMTP_HOST`, `SAFEGUARD_EMAIL_FROM` and `SAFEGUARD_EMAIL_TO`. The default implicit TLS port is 465, configurable with `SAFEGUARD_SMTP_PORT`. For an authenticated relay, also set `SAFEGUARD_SMTP_USERNAME` and `SAFEGUARD_SMTP_PASSWORD`. Start the app, then use its manual alert button to test using your own inbox. The dashboard shows messages awaiting a response, messages accepted by the SMTP server, and failures. Local JSONL alerts are written first. Pending emails are held in memory, and SMTP acceptance does not confirm inbox delivery.
 
-### 3. Fall & Posture Detection
-Triggers emergency alerts if a worker falls from scaffolding or collapses on site, analyzing skeletal posture continuously to detect sudden vertical drops.
+## Rebuild the downloads
 
-### 4. Real-Time Alerting
-Sends instant SMS or WhatsApp notifications to site managers when critical safety thresholds are breached via Twilio integration.
+Run `python build_release.py` with the YOLO checkpoint in the project root or provide `--checkpoint`. The application ZIP includes model checksums. The browser ZIP contains the static demo files and can run without Python. Unzip it and open `guided-demo.html`. The same files include `index.html` for static hosting.
 
-### 5. Command Dashboard
-A sleek, real-time React dashboard featuring a modern **"Trust Indigo & Cyber Cyan"** design system for monitoring multiple camera feeds and safety metrics simultaneously.
+## Verification
 
----
+Install `requirements.txt` for test tooling and run `python -m pytest tests -q`. The recorded-video test also needs the runtime dependencies and bundled YOLO weights. Run `python generate_demo.py` to render the included construction clip with ByteTrack. In each frontend directory, run `npm run lint` and `npm run build`.
 
-## ⚙️ Tech Stack
+To benchmark the actual dashboard detector, run `python evaluate_video.py test_proximity.mp4`. Add `--max-frames 12` for a quick smoke run. For a labeled clip, pass `--labels expected.json`. The label file is an array of objects with `alert_type`, `start_frame`, and `end_frame` using inclusive, zero-based frame numbers. The report lists matched, missed, and unexpected alerts. Label every alert type you want included in the comparison, and prefer short, independently labeled test clips. The benchmark sends no notifications and uses video time for cooldowns.
 
-### Backend & AI Pipeline
-- **Core:** Python 3.13, OpenCV
-- **Detection & Tracking:** YOLOv8 (Ultralytics), BoT-SORT
-- **Tracking Resilience:** Custom `IDRelinker` (Spatial-Temporal fallback)
-- **Pose Estimation:** Google MediaPipe
-- **Web Server:** Flask
+Set `SAFEGUARD_PREVIEW=pixelated` for a lower-detail, faster live preview. The detectors still receive the original frame. The default preview keeps face blurring and full scene detail.
 
-### Frontend & UI
-- **Framework:** React, Vite
-- **Styling:** Vanilla CSS (Custom HSL-based design system)
-
----
-
-## 🏗️ How It Works (Technical Breakdown)
-
-Safeguard bridges the gap between digital models and physical safety:
-
-1. **Multi-threaded Pipeline:** Ensures high-FPS processing by running heavy AI models (YOLO, MediaPipe) on dedicated threads alongside asynchronous video I/O.
-2. **YOLOv8 & Tracking:** Pinpoints human coordinates relative to mapped danger polygons using the BoT-SORT tracker algorithm.
-3. **ID Relinker:** A robust post-processing layer that stitches broken tracker IDs together based on a 100px / 2.0s spatial-temporal window. This prevents false resets of danger-zone dwell timers when workers momentarily cross paths or are occluded.
-4. **Posture Analysis:** MediaPipe tracks 33 skeletal landmarks per worker to calculate vertical velocity and angle, instantly detecting sudden drops indicative of a fall.
-
----
-
-## 🧩 Overcoming Challenges
-
-- **Tracker ID Instability (The Occlusion Problem):** In crowded construction sites or low-light conditions, workers constantly occlude each other, causing standard object trackers to lose IDs and reset dwell timers. We built a custom `IDRelinker` module that protects the critical "dwell-timer" by temporarily storing "ghost tracks" and re-associating them when the worker re-appears.
-- **Real-World Clutter:** Differentiating workers from heavy machinery in chaotic, dusty construction footage required careful confidence thresholding and dedicated spatial zone definitions.
-
----
-
-> *"A smarter site isn’t just productive — it’s physically aware."*
+The existing checkpoints support demonstration and evaluation. Site accuracy, false-alert rates and physical-camera recovery require labeled on-site footage and hardware validation. Treat alerts as prompts for human review.

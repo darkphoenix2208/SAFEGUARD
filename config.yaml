@@ -10,6 +10,7 @@ global:
 
 zone_intrusion:
   dwell_threshold_sec: 1.0          # seconds of VIDEO time before alert
+  occlusion_grace_sec: 0.5         # retain the same track briefly without counting hidden time
   min_consec_frames: 8              # consecutive in-zone frames required (FP guard)
   centroid_match_px: 100            # max px distance to match same person across frames
   id_persistence_frames: 30         # frames to hold a dropped track (1s @ 30fps)
@@ -37,6 +38,7 @@ ppe_detection:
   min_consec_frames: 5
 
 machinery_proximity:
+  meters_per_pixel: null            # Optional calibration at the 1280x720 processing resolution
   threshold_px: 150                 # pixel distance between person and machinery centroids
   machinery_classes:                # COCO class IDs treated as heavy machinery
     - 2    # car

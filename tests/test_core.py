@@ -257,22 +257,22 @@ class TestZoneAnalyzer:
 
     def test_top_left_object_maps_to_zone_0_0(self):
         objects = {"obj1": {"centroid": (5, 5)}}
-        zones = self.za.update_zones(objects)
+        zones = self.za.update_zones(objects, video_time=0.0)
         assert "0_0" in zones
 
     def test_bottom_right_maps_to_last_zone(self):
         objects = {"obj1": {"centroid": (639, 479)}}
-        zones = self.za.update_zones(objects)
+        zones = self.za.update_zones(objects, video_time=0.0)
         assert "5_5" in zones
 
     def test_zone_counts_accumulate(self):
-        for _ in range(3):
-            self.za.update_zones({"obj1": {"centroid": (5, 5)}})
+        for i in range(3):
+            self.za.update_zones({"obj1": {"centroid": (5, 5)}}, video_time=i * 0.033)
         assert self.za.zone_counts["0_0"] == 3
 
     def test_heatmap_grows_with_updates(self):
         initial = float(self.za.heatmap[0, 0])
-        self.za.update_zones({"obj1": {"centroid": (5, 5)}})
+        self.za.update_zones({"obj1": {"centroid": (5, 5)}}, video_time=0.0)
         assert self.za.heatmap[0, 0] > initial
 
 

@@ -35,17 +35,27 @@ class IDRelinker:
         self.time_window_s = time_window_s
         self.fps = fps
 
-        # ghost_tracks: {canonical_id -> {'centroid': (x,y), 'lost_at': timestamp}}
+        # ghost_tracks: {canonical_id -> {'centroid': (x,y), 'lost_at': video_timestamp}}
         self.ghost_tracks: dict = {}
         # raw_to_canonical: {raw_tracker_id -> canonical_id}
         self.raw_to_canonical: dict = {}
         # last seen centroid for each canonical id
         self.canonical_centroids: dict = {}
+        # current video timestamp (seconds from start)
+        self.current_video_time: float = 0.0
+        self.next_synthetic_id = -1
 
-    def remap(self, raw_detections: dict) -> dict:
+    def remap(self, raw_detections: dict, video_time: float) -> dict:
         """
         Takes a dict of {raw_track_id: {'centroid': (cx, cy), ...}} from the tracker
         and returns a remapped dict using stable canonical IDs.
+
+        Parameters
+        ----------
+        raw_detections : dict
+            {raw_track_id: {'centroid': (cx, cy), ...}}
+        video_time : float
+            Current video timestamp in seconds (frame_number / fps)
 
         Steps:
         1. For each raw ID that is NEW (not seen before), check if it matches
@@ -56,9 +66,13 @@ class IDRelinker:
            move it to the ghost buffer with its last centroid and timestamp.
         3. Evict ghosts older than time_window_s.
         """
-        now = time.monotonic()
+        self.current_video_time = video_time
         remapped = {}
         active_canonical = set()
+
+        for raw_id in raw_detections:
+            if raw_id in self.raw_to_canonical:
+                self.ghost_tracks.pop(self.raw_to_canonical[raw_id], None)
 
         for raw_id, info in raw_detections.items():
             cx, cy = info['centroid']
@@ -72,7 +86,7 @@ class IDRelinker:
                 best_dist = float('inf')
 
                 for ghost_canon, ghost_info in self.ghost_tracks.items():
-                    age = now - ghost_info['lost_at']
+                    age = video_time - ghost_info['lost_at']
                     if age > self.time_window_s:
                         continue  # Too old — will be evicted below
                     gx, gy = ghost_info['centroid']
@@ -85,6 +99,7 @@ class IDRelinker:
                     # Re-link to ghost → continue its dwell timer
                     canon_id = matched_canon
                     del self.ghost_tracks[matched_canon]
+                    self.raw_to_canonical = {r: c for r, c in self.raw_to_canonical.items() if c != canon_id}
                     logger.debug(
                         f"IDRelinker: raw_id={raw_id} re-linked to canon_id={canon_id} "
                         f"(dist={best_dist:.1f}px)"
@@ -92,6 +107,9 @@ class IDRelinker:
                 else:
                     # Genuinely new track
                     canon_id = raw_id
+                    if canon_id in self.canonical_centroids:
+                        canon_id = self.next_synthetic_id
+                        self.next_synthetic_id -= 1
 
                 self.raw_to_canonical[raw_id] = canon_id
 
@@ -107,13 +125,13 @@ class IDRelinker:
                 if canon_id not in self.ghost_tracks:
                     self.ghost_tracks[canon_id] = {
                         'centroid': centroid,
-                        'lost_at': now,
+                        'lost_at': video_time,
                     }
                     logger.debug(f"IDRelinker: canon_id={canon_id} moved to ghost buffer")
 
         # Evict expired ghosts and clean up mappings
         expired = [cid for cid, g in self.ghost_tracks.items()
-                   if now - g['lost_at'] > self.time_window_s]
+                   if video_time - g['lost_at'] > self.time_window_s]
         for cid in expired:
             del self.ghost_tracks[cid]
             if cid in self.canonical_centroids:
@@ -153,11 +171,15 @@ class ZoneAnalyzer:
             fps=fps,
         )
 
-    def update_zones(self, objects_info):
+    def update_zones(self, objects_info, video_time: float):
         """Update zone occupancy based on tracked objects.
 
-        objects_info expected format:
+        Parameters
+        ----------
+        objects_info : dict
             {object_id_str: {'centroid': (cx, cy), ...}, ...}
+        video_time : float
+            Current video timestamp in seconds (frame_number / fps)
 
         Internally remaps IDs through IDRelinker before computing zones,
         so dwell-time counters are stable across brief tracker dropouts.
@@ -170,9 +192,10 @@ class ZoneAnalyzer:
             except (ValueError, TypeError):
                 int_keyed[k] = v
 
-        remapped = self.relinker.remap(int_keyed)
+        remapped = self.relinker.remap(int_keyed, video_time)
 
         current_zones = defaultdict(int)
+        self.heatmap *= 0.999
         for canon_id, info in remapped.items():
             centroid = info['centroid']
             zone_x = min(int(centroid[0] // self.zone_width), self.grid_size[0] - 1)
@@ -184,7 +207,9 @@ class ZoneAnalyzer:
             zone_key = f"{zone_x}_{zone_y}"
             current_zones[zone_key] += 1
             self.zone_counts[zone_key] += 1
-            self.heatmap[zone_y, zone_x] += 0.1
+            # FIX #19 — apply exponential decay each frame so the heatmap stays
+            # informative over long runs instead of saturating to a flat maximum.
+            self.heatmap[zone_y, zone_x] += 1.0
 
         return dict(current_zones)
 

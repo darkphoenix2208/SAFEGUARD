@@ -32,7 +32,7 @@ class PostureClassifier:
     def classify_posture(self, image, bbox=None):
         """Classify posture from image region with improved accuracy"""
         if not getattr(self, 'mp_available', False):
-            return "Standing", None
+            return "Unknown", None
             
         try:
             if bbox is not None:

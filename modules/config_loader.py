@@ -62,7 +62,7 @@ class SafeGuardConfig:
         Return merged config for a specific camera.
         Camera-level overrides are applied on top of global section defaults.
         """
-        base = self._global_sections()
+        base = _deep_merge(self.global_settings, self._global_sections())
         cameras = self._raw.get('cameras', {}) or {}
         cam_overrides = cameras.get(camera_id, {}) or {}
         return _deep_merge(base, cam_overrides)
@@ -94,4 +94,4 @@ def get_config(camera_id: str = None, config_path: str = _DEFAULT_CONFIG_PATH) -
         _cfg_instance = SafeGuardConfig(config_path)
     if camera_id:
         return _cfg_instance.for_camera(camera_id)
-    return _cfg_instance._global_sections()
+    return _deep_merge(_cfg_instance.global_settings, _cfg_instance._global_sections())

@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 from flask import Flask, Response, jsonify, request, render_template_string
 from flask_cors import CORS
 import cv2
@@ -16,8 +17,11 @@ class MockEmailAlert:
         if alert_data:
             print(f"Alert data: {alert_data}")
 
+from modules.web_access import configure_access
+
 app = Flask(__name__)
-CORS(app)  # Enable CORS for all routes
+configure_access(app)
+CORS(app, origins=['http://localhost:3000', 'http://localhost:3001'])  # Enable CORS for all routes
 
 # Global variables
 cap = None
@@ -274,7 +278,8 @@ def test_whatsapp_alert():
                 'timestamp': datetime.now().isoformat()
             }
             
-            detector.send_whatsapp_alert('abandoned_object', test_data)
+            if not detector.send_whatsapp_alert('abandoned_object', test_data):
+                return jsonify({'message': 'Message was disabled, suppressed, or failed'}), 409
             
             return jsonify({
                 "message": "Test WhatsApp alert sent successfully",
@@ -301,12 +306,12 @@ def trigger_alert():
         try:
             detector.send_alert("manual", alert_data)
             return jsonify({
-                "message": "Manual alert triggered successfully",
+                "message": "Manual alert recorded locally",
                 "alert_data": alert_data
             })
-        except Exception as e:
-            pass
-    
+        except (OSError, ValueError):
+            return jsonify({"message": "Could not persist the alert"}), 500
+
     return jsonify({"message": "Detector not initialized"}), 400
 
 @app.route('/capture_snapshot', methods=['POST'])
@@ -455,6 +460,12 @@ def export_logs():
 
 @app.route('/clear_logs', methods=['POST'])
 def clear_logs():
+    if detector:
+        with detector._log_lock:
+            return _clear_logs()
+    return _clear_logs()
+
+def _clear_logs():
     """Clear all log files with backup"""
     try:
         # Create backup before clearing
@@ -490,16 +501,8 @@ def clear_logs():
         
         # Reset detector analytics if running
         if detector:
-            detector.analytics_data = {
-                'motion_events': [],
-                'object_detections': [],
-                'shadow_detections': [],
-                'abandoned_objects': [],
-                'zone_intrusion_events': [],
-                'suspicious_objects': [],
-                'fall_detections': [],
-                'alerts_sent': []
-            }
+            for events in detector.analytics_data.values():
+                events.clear()
         
         return jsonify({
             "message": "Logs cleared successfully",
@@ -1504,7 +1507,7 @@ DASHBOARD_TEMPLATE = '''
                 </div>
                 <div class="stat-card">
                     <div class="stat-number" id="alertCount">-</div>
-                    <div class="stat-label">Alerts Sent</div>
+                    <div class="stat-label">Recorded Alerts</div>
                 </div>
                 <div class="stat-card">
                     <div class="stat-number" id="peopleTracked">-</div>
@@ -1734,93 +1737,7 @@ function generateHourlyLabels() {
     return labels;
 }
 
-// Generate realistic random data with trends
-function generateRealisticData() {
-    const hour = new Date().getHours();
-    
-    // Higher activity during day hours (6-22), lower at night
-    const dayTimeFactor = (hour >= 6 && hour <= 22) ? 1.5 : 0.3;
-    const peakFactor = (hour >= 9 && hour <= 17) ? 2.0 : 1.0; // Peak during business hours
-    
-    // Motion events (more frequent)
-    const motionIncrease = Math.floor(Math.random() * 8 * dayTimeFactor * peakFactor);
-    if (motionIncrease > 0) {
-        realtimeData.motionEvents += motionIncrease;
-        // Update hourly data (shift and add to current hour)
-        realtimeData.hourlyMotionData[23] += motionIncrease;
-    }
-    
-    // Object detections (less frequent than motion)
-    if (Math.random() < 0.3 * dayTimeFactor) {
-        const objectIncrease = Math.floor(Math.random() * 3 * peakFactor) + 1;
-        realtimeData.objectsDetected += objectIncrease;
-        realtimeData.hourlyObjectData[23] += objectIncrease;
-    }
-    
-    // People tracking (varies with activity)
-    const currentPeople = Math.floor(Math.random() * 12 * dayTimeFactor * peakFactor);
-    realtimeData.peopleTracked = currentPeople;
-    
-    // Alerts (occasional)
-    if (Math.random() < 0.1 * dayTimeFactor) {
-        realtimeData.alertsSent++;
-        // Random alert type
-        const alertType = Math.floor(Math.random() * 5);
-        realtimeData.alertDistribution[alertType]++;
-    }
-}
-
-// Simulate hourly data shift (called every simulated hour)
-function shiftHourlyData() {
-    // Shift hourly data left and add new hour
-    realtimeData.hourlyMotionData.shift();
-    realtimeData.hourlyMotionData.push(0);
-    
-    realtimeData.hourlyObjectData.shift();
-    realtimeData.hourlyObjectData.push(0);
-}
-
-// Update dashboard with animated counters
-function updateDashboardCounters() {
-    animateCounter('motionCount', realtimeData.motionEvents);
-    animateCounter('objectCount', realtimeData.objectsDetected);
-    animateCounter('alertCount', realtimeData.alertsSent);
-    animateCounter('peopleTracked', realtimeData.peopleTracked);
-}
-
-// Animated counter function
-function animateCounter(id, targetValue) {
-    const element = document.getElementById(id);
-    const currentValue = parseInt(element.textContent) || 0;
-    
-    if (currentValue !== targetValue) {
-        const difference = targetValue - currentValue;
-        const steps = Math.abs(difference);
-        const stepValue = difference / Math.max(steps, 1);
-        let current = currentValue;
-        
-        const animation = setInterval(() => {
-            current += stepValue;
-            if ((stepValue > 0 && current >= targetValue) || (stepValue < 0 && current <= targetValue)) {
-                current = targetValue;
-                clearInterval(animation);
-            }
-            element.textContent = Math.round(current);
-            
-            // Add visual feedback for changes
-            if (difference > 0) {
-                element.style.color = '#DABFC8';
-                element.style.textShadow = '0 0 10px rgba(218, 191, 200, 0.8)';
-                setTimeout(() => {
-                    element.style.color = '';
-                    element.style.textShadow = '';
-                }, 500);
-            }
-        }, 50);
-    }
-}
-
-// Update charts with smooth animations
+// Refresh charts from recorded detector events.
 function updateChartsWithData() {
     // Update activity chart
     activityChart.data.datasets[0].data = [...realtimeData.hourlyMotionData];
@@ -1833,86 +1750,13 @@ function updateChartsWithData() {
 }
 
 // Enhanced real-time update system
-function startRealtimeUpdates() {
-    // Fast updates for counters and data generation (every 2 seconds)
-    setInterval(() => {
-        generateRealisticData();
-        updateDashboardCounters();
-    }, 2000);
-    
-    // Medium updates for charts (every 5 seconds)
-    setInterval(() => {
-        updateChartsWithData();
-    }, 5000);
-    
-    // Hourly data shift simulation (every 2 minutes in demo)
-    setInterval(() => {
-        shiftHourlyData();
-        activityChart.data.labels = generateHourlyLabels();
-        activityChart.update();
-    }, 120000);
-    
-    // Periodic status updates
-    setInterval(() => {
-        updateSystemStatus();
-    }, 10000);
-}
-
-// Update system status indicators
-function updateSystemStatus() {
-    // Simulate dynamic status changes
-    const statuses = ['active', 'inactive'];
-    const randomStatus = () => Math.random() > 0.2 ? 'active' : 'inactive'; // 80% active
-    
-    updateStatusDot('detectionStatus', objectDetectionOn ? 'active' : randomStatus());
-    updateStatusDot('analyticsStatus', 'active');
-    updateStatusDot('alertStatus', Math.random() > 0.1 ? 'active' : 'inactive'); // 90% active
-}
-
-// Add visual pulse effect to active counters
-function addPulseEffect() {
-    const counters = ['motionCount', 'objectCount', 'alertCount', 'peopleTracked'];
-    counters.forEach(id => {
-        const element = document.getElementById(id);
-        if (element && parseInt(element.textContent) > 0) {
-            element.style.animation = 'pulse 2s infinite';
-        }
-    });
-}
-
-// Initialize enhanced real-time system
-function initializeEnhancedSystem() {
-    // Initialize with some baseline data
-    realtimeData.motionEvents = Math.floor(Math.random() * 50) + 10;
-    realtimeData.objectsDetected = Math.floor(Math.random() * 20) + 5;
-    realtimeData.alertsSent = Math.floor(Math.random() * 8) + 1;
-    realtimeData.peopleTracked = Math.floor(Math.random() * 8);
-    
-    // Generate initial hourly data
-    for (let i = 0; i < 24; i++) {
-        realtimeData.hourlyMotionData[i] = Math.floor(Math.random() * 15);
-        realtimeData.hourlyObjectData[i] = Math.floor(Math.random() * 8);
-    }
-    
-    // Generate initial alert distribution
-    for (let i = 0; i < 5; i++) {
-        realtimeData.alertDistribution[i] = Math.floor(Math.random() * 5);
-    }
-    
-    updateDashboardCounters();
-    startRealtimeUpdates();
-    addPulseEffect();
-}
-
-// Your existing functions remain the same...
 function startCamera() {
     updateStatusDot('cameraStatus', 'loading');
     fetch('/start_camera', { method: 'POST' })
         .then(response => response.json())
         .then(data => {
             alert(data.message);
-            updateStatusDot('cameraStatus', 'active');
-            updateStatusDot('detectionStatus', 'active');
+            refreshAlerts();
         })
         .catch(error => {
             console.error('Error:', error);
@@ -2009,24 +1853,40 @@ function updateStatusDot(id, status) {
 function refreshAlerts() {
     fetch('/get_analytics')
         .then(response => response.json())
-        .then(data => updateDashboard(data))
-        .catch(error => console.error('Error:', error));
+        .then(updateDashboard)
+        .catch(() => updateDashboard({}));
 }
 
 function updateDashboard(data) {
-    // This function can now work alongside the real-time system
-    const analytics = data.analytics || {};
-    const currentStats = data.current_stats || {};
-    
-    // Optionally sync with server data if available
-    if (analytics.motion_events) {
-        realtimeData.motionEvents = Math.max(realtimeData.motionEvents, analytics.motion_events.length);
+    const events = data.analytics || {};
+    const status = data.system_status || {};
+    const running = Boolean(status.detector_running);
+    const motion = events.motion_events || [];
+    const objects = events.object_detections || [];
+    const alerts = events.alerts_sent || [];
+    document.getElementById('motionCount').textContent = running ? motion.length : '?';
+    document.getElementById('objectCount').textContent = running ? objects.reduce((n, e) => n + (e.data?.count || 0), 0) : '?';
+    document.getElementById('alertCount').textContent = running ? alerts.length : '?';
+    document.getElementById('peopleTracked').textContent = running && status.object_detection ? (data.current_stats?.people_visible ?? '?') : '?';
+    const hour = 3600000;
+    const end = Math.floor(Date.now() / hour);
+    function histogram(entries) {
+        const counts = Array(24).fill(0);
+        for (const entry of entries) {
+            const slot = 23 + Math.floor(Date.parse(entry.timestamp) / hour) - end;
+            if (slot >= 0 && slot < 24) counts[slot]++;
+        }
+        return counts;
     }
-    if (analytics.object_detections) {
-        realtimeData.objectsDetected = Math.max(realtimeData.objectsDetected, analytics.object_detections.length);
-    }
-    
-    updateAlertLog(analytics.alerts_sent || []);
+    realtimeData.hourlyMotionData = histogram(motion);
+    realtimeData.hourlyObjectData = histogram(objects);
+    realtimeData.alertDistribution = ['motion','abandoned_object','danger_zone_intrusion','suspicious_object','fall_detection'].map(type => alerts.filter(event => event.type === type).length);
+    if (activityChart && alertChart) updateChartsWithData();
+    updateStatusDot('cameraStatus', status.camera_initialized ? 'active' : 'inactive');
+    updateStatusDot('detectionStatus', running && status.object_detection ? 'active' : 'inactive');
+    updateStatusDot('analyticsStatus', running ? 'active' : 'inactive');
+    updateStatusDot('alertStatus', status.alerts_enabled ? 'active' : 'inactive');
+    updateAlertLog(alerts);
 }
 
 function updateAlertLog(alerts) {
@@ -2089,12 +1949,12 @@ document.getElementById('videoFeed').onerror = function() {
 
 // Enhanced initialization
 document.addEventListener('DOMContentLoaded', function() {
-    initCharts();
-    initializeEnhancedSystem(); // Start the enhanced real-time system
+    if (typeof Chart !== "undefined") initCharts();
+
     refreshAlerts();
     
-    // Reduced server polling since we have real-time simulation
-    setInterval(refreshAlerts, 60000); // Every minute instead of 30 seconds
+    // Poll current detector observations.
+    setInterval(refreshAlerts, 3000); // Every minute instead of 30 seconds
 });
     </script>
 </body>
@@ -2129,4 +1989,4 @@ if __name__ == '__main__':
     print("📋 System Logs: http://localhost:5000/logs")
     print("💾 Health Check: http://localhost:5000/system_health")
     
-    app.run(debug=True, host='0.0.0.0', port=5000, threaded=True)
+    app.run(debug=False, host='127.0.0.1', port=5000, threaded=True)

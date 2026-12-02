@@ -4,17 +4,17 @@ interface SecurityCardProps {
   title: string;
   backgroundImage: string;
   className?: string;
-  onClick?: () => void;
+  href: string;
 }
 
-const SecurityCard = ({ title, backgroundImage, className, onClick }: SecurityCardProps) => {
+const SecurityCard = ({ title, backgroundImage, className, href }: SecurityCardProps) => {
   return (
-    <div
+    <a
       className={cn(
         "tech-card group cursor-pointer p-8 min-h-[280px] flex items-end",
         className
       )}
-      onClick={onClick}
+      href={href}
       style={{
         backgroundImage: `linear-gradient(135deg, rgba(0,0,0,0.6) 0%, rgba(94,8,2,0.3) 100%), url(${backgroundImage})`,
         backgroundSize: 'cover',
@@ -30,7 +30,7 @@ const SecurityCard = ({ title, backgroundImage, className, onClick }: SecurityCa
       
       {/* Overlay effect */}
       <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-60 group-hover:opacity-40 transition-opacity duration-300 rounded-xl"></div>
-    </div>
+    </a>
   );
 };
 

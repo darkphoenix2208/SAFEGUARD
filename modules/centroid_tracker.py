@@ -15,13 +15,17 @@ class CentroidTracker:
         self.object_bboxes = OrderedDict()  # Store bounding boxes
         self.object_positions_history = defaultdict(lambda: deque(maxlen=20))
         self.last_seen = OrderedDict()
+        # Track when each object was first seen so we can compute dwell time
+        self.first_seen = OrderedDict()
         
     def register(self, centroid, bbox):
         """Register new object with centroid and bounding box"""
         self.objects[self.next_object_id] = centroid
         self.object_bboxes[self.next_object_id] = bbox
         self.disappeared[self.next_object_id] = 0
-        self.last_seen[self.next_object_id] = datetime.now()
+        now = datetime.now()
+        self.last_seen[self.next_object_id] = now
+        self.first_seen[self.next_object_id] = now
         self.object_positions_history[self.next_object_id].append(centroid)
         self.next_object_id += 1
         
@@ -35,6 +39,8 @@ class CentroidTracker:
             del self.disappeared[object_id]
         if object_id in self.last_seen:
             del self.last_seen[object_id]  
+        if object_id in self.first_seen:
+            del self.first_seen[object_id]
         if object_id in self.object_positions_history:
             del self.object_positions_history[object_id]
             
@@ -67,25 +73,23 @@ class CentroidTracker:
                 self.register(input_centroids[i], input_bboxes[i])
         else:
             # Match existing objects with new detections
+            object_ids = list(self.objects)
             object_centroids = np.array(list(self.objects.values()))
             D = dist.cdist(object_centroids, input_centroids)
             
-            # Find minimum distance matches
-            rows = D.min(axis=1).argsort()
-            cols = D.argmin(axis=1)[rows]
+            # Optimal bipartite matching using Hungarian algorithm (scipy.optimize.linear_sum_assignment)
+            from scipy.optimize import linear_sum_assignment
+            row_ind, col_ind = linear_sum_assignment(D)
             
             used_row_indexes = set()
             used_col_indexes = set()
             
             # Update matched objects
-            for (row, col) in zip(rows, cols):
-                if row in used_row_indexes or col in used_col_indexes:
-                    continue
-                    
+            for row, col in zip(row_ind, col_ind):
                 if D[row, col] > self.max_distance:
                     continue
                     
-                object_id = list(self.objects.keys())[row]
+                object_id = object_ids[row]
                 self.objects[object_id] = input_centroids[col]
                 self.object_bboxes[object_id] = input_bboxes[col]
                 self.disappeared[object_id] = 0
@@ -99,34 +103,41 @@ class CentroidTracker:
             unused_row_indexes = set(range(0, D.shape[0])).difference(used_row_indexes)
             unused_col_indexes = set(range(0, D.shape[1])).difference(used_col_indexes)
             
-            # Mark unmatched objects as disappeared
-            if D.shape[0] >= D.shape[1]:
-                for row in unused_row_indexes:
-                    object_id = list(self.objects.keys())[row]
-                    self.disappeared[object_id] += 1
-                    if self.disappeared[object_id] > self.max_disappeared:
-                        self.deregister(object_id)
-            else:
-                # Register new objects for unmatched detections
-                for col in unused_col_indexes:
-                    self.register(input_centroids[col], input_bboxes[col])
+            # Mark unmatched tracks as disappeared
+            for row in unused_row_indexes:
+                object_id = object_ids[row]
+                self.disappeared[object_id] += 1
+                if self.disappeared[object_id] > self.max_disappeared:
+                    self.deregister(object_id)
+            
+            # Register genuinely new detections
+            for col in unused_col_indexes:
+                self.register(input_centroids[col], input_bboxes[col])
                     
         return self.get_objects_with_info()
     
     def get_objects_with_info(self):
         """Return objects with additional tracking information (JSON serializable)"""
+        now = datetime.now()
         objects_info = {}
         for object_id, centroid in self.objects.items():
+            if self.disappeared[object_id]:
+                continue
             # Convert numpy arrays to lists for JSON serialization
             positions_history = [pos.tolist() if hasattr(pos, 'tolist') else list(pos) 
                                for pos in self.object_positions_history[object_id]]
-            
+
+            # Dwell time: wall-clock seconds since this ID was first registered
+            first = self.first_seen.get(object_id, now)
+            dwell_sec = (now - first).total_seconds()
+
             objects_info[str(object_id)] = {  # Convert key to string
                 'centroid': centroid.tolist() if hasattr(centroid, 'tolist') else list(centroid),
                 'bbox': self.object_bboxes[object_id],
                 'last_seen': self.last_seen[object_id].isoformat(),
                 'positions_history': positions_history,
                 'is_stationary': self.is_object_stationary(object_id),
+                'dwell_sec': round(dwell_sec, 2),
                 'id': object_id
             }
         return objects_info

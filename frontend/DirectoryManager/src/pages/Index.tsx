@@ -25,21 +25,10 @@ const Index = () => {
 
         {/* Security Cards */}
         <div className="grid md:grid-cols-3 gap-8 max-w-5xl mx-auto">
-          <SecurityCard
-            title="Excavation Zone Cam"
-            backgroundImage={surveillanceHero}
-            onClick={() => window.location.href = 'http://localhost:5000'}
-          />
-          <SecurityCard
-            title="Site Entrance Cam"
-            backgroundImage={entryExitHero}
-            onClick={() => window.location.href = 'http://localhost:8080'}
-          />
-          <SecurityCard
-            title="Scaffolding Cam"
-            backgroundImage={techBackground}
-            onClick={() => window.location.href = 'http://localhost:5000'}
-          />
+          <SecurityCard title="Site Safety Monitor" backgroundImage={entryExitHero}
+            href={import.meta.env.VITE_SAFETY_URL || `${window.location.protocol}//${window.location.hostname}:8080`} />
+          <SecurityCard title="Motion and Object Monitor" backgroundImage={surveillanceHero}
+            href={import.meta.env.VITE_MOTION_URL || `${window.location.protocol}//${window.location.hostname}:5000`} />
         </div>
 
         {/* Tech Features */}

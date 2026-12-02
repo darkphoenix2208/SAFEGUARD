@@ -1,4 +1,7 @@
+import logging
 import math
+
+logger = logging.getLogger(__name__)
 from collections import defaultdict
 
 class LineCounter:
@@ -24,6 +27,9 @@ class LineCounter:
         self.entry_count = 0
         self.exit_count = 0
         self.frame_count = 0
+        # FIX #6 — track last confirmed direction per person so they can
+        # cross multiple times (enter → exit → enter again) correctly.
+        self._last_direction: dict = {}
         
         # Calculate line properties
         self._calculate_line_properties()
@@ -194,20 +200,23 @@ class LineCounter:
                     state['confidence_count'] = 0
                     state['crossing_direction'] = None
             
-            # Record crossing if detected and not already counted
-            if crossed and direction and object_id not in self.crossed_objects:
-                self.crossed_objects.add(object_id)
-                
-                if direction == 'entry':
-                    self.entry_count += 1
-                    print(f"ENTRY detected for object {object_id} at frame {self.frame_count}")
-                elif direction == 'exit':
-                    self.exit_count += 1
-                    print(f"EXIT detected for object {object_id} at frame {self.frame_count}")
-                
-                # Reset state after counting
-                state['crossing_state'] = 'crossed'
-                state['confidence_count'] = 0
+            # FIX #6 — count crossing if direction differs from last confirmed direction.
+            # This allows the same person to be counted on every genuine direction change
+            # (enter → exit → enter again) instead of being blocked after the first crossing.
+            if crossed and direction:
+                last = self._last_direction.get(object_id)
+                if direction != last:
+                    self._last_direction[object_id] = direction
+                    if direction == 'entry':
+                        self.entry_count += 1
+                        logger.info(f"ENTRY detected for object {object_id} at frame {self.frame_count}")
+                    elif direction == 'exit':
+                        self.exit_count += 1
+                        logger.info(f"EXIT detected for object {object_id} at frame {self.frame_count}")
+                    
+                    # Reset state after counting
+                    state['crossing_state'] = 'crossed'
+                    state['confidence_count'] = 0
         
         # Clean up old objects that haven't been seen recently
         self._cleanup_old_objects(current_object_ids)
@@ -224,10 +233,12 @@ class LineCounter:
         for object_id in objects_to_remove:
             del self.object_states[object_id]
             self.crossed_objects.discard(object_id)
+            self._last_direction.pop(object_id, None)
     
     def reset_counts(self):
         """Reset all counts and tracked objects"""
         self.crossed_objects.clear()
+        self._last_direction.clear()
         self.entry_count = 0
         self.exit_count = 0
         self.object_states.clear()

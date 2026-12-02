@@ -1,68 +1,152 @@
+# -*- coding: utf-8 -*-
 """
 Safeguard Surveillance System - FIXED VERSION
-Complete implementation with accurate person detection, tracking, pose estimation, 
+Complete implementation with accurate person detection, tracking, pose estimation,
 zone analytics, and real-time alerts system
 """
 
 import cv2
 import numpy as np
-import mediapipe as mp
-from ultralytics import YOLO
-import supervision as sv
-from scipy.spatial import distance as dist
-from collections import OrderedDict, defaultdict, deque
 import threading
 import time
 import json
 import os
+from functools import lru_cache
+from pathlib import Path
 from datetime import datetime, timedelta
 from flask import Flask, Response, jsonify, request, render_template_string
 from flask_cors import CORS
-import torch
 import logging
-from modules.enhanced_detector import Enhanced2A2SDetector
+import atexit
+import signal
 # Setup logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-
-
 # Flask Web Application
+from modules.web_access import configure_access
+from modules.incidents import IncidentStore
+from modules.zone_settings import load_zone, save_zone
+
 app = Flask(__name__)
-CORS(app)
+configure_access(app)
+CORS(app, origins=['http://localhost:3000', 'http://localhost:3001'])
 
 # Global variables
 cap = None
 detector = None
 camera_initialized = False
 
+def _cleanup_handler(*args):
+    global detector
+    if detector:
+        logger.info("Executing graceful cleanup of detector...")
+        try:
+            detector.cleanup()
+        except Exception as e:
+            logger.error(f"Error during detector cleanup: {e}")
+
+atexit.register(_cleanup_handler)
+camera_lock = threading.RLock()
+
 def initialize_camera():
+    with camera_lock:
+        if camera_initialized and detector:
+            detector.start_detection()
+        else:
+            _open_camera()
+
+def _open_camera():
     """Initialize camera and enhanced detector"""
     global cap, detector, camera_initialized
     
-    if not camera_initialized:
+    from modules.video_source import LatestVideoSource, VideoSource
+
+    source = VideoSource(os.getenv("SAFEGUARD_SOURCE", "test1.mp4"))
+    if not source.recorded:
+        source = LatestVideoSource(os.getenv("SAFEGUARD_SOURCE", "test1.mp4"))
+    try:
+        if source.recorded and not source.open():
+            raise OSError("Could not open recorded source")
+        from modules.enhanced_detector import Enhanced2A2SDetector
+        worker = Enhanced2A2SDetector(source, camera_id=os.getenv("SAFEGUARD_CAMERA_ID", "cam_01"),
+                                     alert_path=zone_path().with_name("alerts.jsonl") if os.getenv("SAFEGUARD_DATA_DIR") else None)
+        worker.pixelated_preview = os.getenv("SAFEGUARD_PREVIEW") == "pixelated"
+        worker.set_zone(load_zone(zone_path(), worker.camera_id))
+        worker.incidents = incident_store()
+        worker.start_detection()
+    except Exception:
+        source.release()
+        logger.exception("Could not initialize the camera worker")
+        return
+    cap, detector, camera_initialized = source, worker, True
+
+def zone_path():
+    return Path(os.getenv("SAFEGUARD_DATA_DIR", "logs")) / "zones.json"
+
+
+@lru_cache
+def _incident_store(path):
+    return IncidentStore(path)
+
+
+def incident_store():
+    return _incident_store(zone_path().with_name("incidents.sqlite3").resolve())
+
+
+@app.get("/incidents")
+def incident_workspace():
+    return app.send_static_file("incidents.html")
+
+
+@app.route("/api/zone", methods=["GET", "PUT"])
+def workspace_zone():
+    with camera_lock:
+        camera = detector.camera_id if detector else os.getenv("SAFEGUARD_CAMERA_ID", "cam_01")
+        if request.method == "GET":
+            return jsonify(load_zone(zone_path(), camera))
         try:
-            cap = cv2.VideoCapture("test1.mp4")
-            # if not cap.isOpened():
-            #     for i in range(1, 5):
-            #         cap = cv2.VideoCapture(i)
-            #         if cap.isOpened():
-            #             break
-            
-            if cap.isOpened():
-                cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-                cap.set(cv2.CAP_PROP_FPS, 30)
-                
-                detector = Enhanced2A2SDetector(cap)
-                detector.start_detection()
-                camera_initialized = True
-                logger.info("Safeguard Camera initialized successfully")
-            else:
-                logger.error("Failed to open camera")
-                
-        except Exception as e:
-            logger.error(f"Error initializing camera: {e}")
+            zone = save_zone(zone_path(), camera, request.get_json(silent=True))
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+        if detector:
+            detector.set_zone(zone)
+        return jsonify(zone)
+
+
+@app.get("/api/zone/preview")
+def workspace_preview():
+    frame = detector.get_stream_jpeg() if detector else None
+    if frame is None:
+        return jsonify(error="Start the camera on the dashboard for a current preview"), 409
+    return Response(frame, mimetype="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/incidents")
+def workspace_incidents():
+    return jsonify(incident_store().list()), 200, {"Cache-Control": "no-store"}
+
+
+@app.route("/api/incidents/<key>", methods=["GET", "PATCH", "DELETE"])
+def workspace_incident(key):
+    store = incident_store()
+    if request.method == "GET":
+        frames = store.frames(key)
+        if frames is None:
+            return jsonify(error="Incident expired or was deleted"), 404
+        return jsonify(frames=frames), 200, {"Cache-Control": "no-store"}
+    if request.method == "DELETE":
+        found = store.delete(key)
+    else:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify(error="Expected a review object"), 400
+        verdict, note = data.get("verdict"), data.get("note", "")
+        if verdict not in ("confirmed", "false_alarm", "unclear") or not isinstance(note, str) or len(note) > 500:
+            return jsonify(error="Choose a review outcome and keep the note under 500 characters"), 400
+        found = store.review(key, verdict, note)
+    return (jsonify(ok=True), 200) if found else (jsonify(error="Incident unavailable"), 404)
+
 
 @app.route('/')
 def index():
@@ -644,6 +728,26 @@ def index():
                 font-size: 0.9rem;
             }
         }
+        .video-overlay {
+            font-size: .9rem;
+            letter-spacing: .02em;
+            font-weight: 650;
+            border: 1px solid #a57f40;
+            background: #2b2117;
+            color: #ffdfab;
+        }
+        .video-overlay[data-state="healthy"] {
+            color: #bbf7d0;
+            border-color: #428866;
+            background: #14291f;
+        }
+        #actionStatus, #emailDelivery, #modelStatus { color: #e1cbd0; font-size: .88rem; }
+        #actionStatus:not(:empty) { padding-block: .6rem; }
+        #modelStatus:not(:empty) { color: #ffdfab; margin-bottom: .4rem; }
+        :is(button, input):focus-visible { outline: 2px solid #ffdfab; outline-offset: 4px; }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+        }
     </style>
 </head>
 <body>
@@ -653,14 +757,17 @@ def index():
         <div class="video-section">
             <div class="video-container">
                 <img id="videoFeed" src="/video_feed" alt="Video Feed">
-                <div class="video-overlay" id="videoOverlay">Initializing...</div>
+                <div class="video-overlay" id="videoOverlay" role="status" data-state="starting">Starting camera</div>
             </div>
 
+            <p id="captureStats"></p>
+            <p id="actionStatus" role="status"></p>
             <div class="btn-container">
                 <button class="btn-success" onclick="startCamera()">🎥 Start Camera</button>
                 <button class="btn-warning" onclick="triggerAlert()">🚨 Manual Alert</button>
                 <button class="btn-info" onclick="resetStats()">🔄 Reset Stats</button>
                 <button class="btn-primary" onclick="openLogs()">📊 View Analytics</button>
+                <button class="btn-primary" onclick="location.href='/incidents'">Incident replay &amp; zones</button>
             </div>
         </div>
         
@@ -672,7 +779,7 @@ def index():
                 <h3>📈 Live Statistics</h3>
                 <div class="stats-grid" id="statsGrid">
                     <div class="stat-card">
-                        <span class="stat-value" id="currentPeople">0</span>
+                        <span class="stat-value" id="currentPeople">—</span>
                         <span class="stat-label">Current People</span>
                     </div>
                     <div class="stat-card">
@@ -732,7 +839,7 @@ def index():
                     <label>Crowd Threshold: <span id="crowdThresholdValue">5</span> people</label>
                 </div>
                 <input type="range" class="slider" min="2" max="20" value="5" 
-                       onchange="updateParameter('crowd_threshold', this.value)" 
+                       onchange="updateParameter('crowd_threshold', Number(this.value))" 
                        oninput="document.getElementById('crowdThresholdValue').textContent = this.value">
                 
                 <div class="control-row">
@@ -746,6 +853,8 @@ def index():
             <!-- Real-time Alert Logs -->
             <div class="alert-logs">
                 <h3>🚨 Real-time Alert Logs</h3>
+                <p id="modelStatus"></p>
+                <p id="emailDelivery" role="status">Email delivery off</p>
                 <div id="alertLogs">
                     <div class="alert-item">System initialized - No alerts yet</div>
                 </div>
@@ -766,19 +875,21 @@ def index():
         
         window.onload = function() {
             startCamera();
-            startStatsUpdate();
+            refreshHealth();
         };
         
         function startCamera() {
             fetch('/start_camera', { method: 'POST' })
                 .then(response => response.json())
                 .then(data => {
-                    console.log(data.message);
-                    document.getElementById('videoOverlay').textContent = 'System Active';
+                    if (data.message !== 'Safeguard Camera started successfully') throw new Error(data.message);
+                    clearInterval(statsUpdateInterval);
+                    startStatsUpdate();
+                    refreshHealth();
                 })
                 .catch(error => {
                     console.error('Error:', error);
-                    document.getElementById('videoOverlay').textContent = 'Camera Error';
+                    document.getElementById('actionStatus').textContent = error.message;
                 });
         }
         
@@ -792,14 +903,19 @@ def index():
                 .then(data => {
                     if (data.stats) {
                         const stats = data.stats;
-                        document.getElementById('currentPeople').textContent = stats.current_people_count;
+                        const live = document.getElementById('videoOverlay').dataset.state === 'healthy';
+                        document.getElementById('currentPeople').textContent = live ? stats.current_people_count : '—';
                         document.getElementById('totalEntries').textContent = stats.entry_count;
                         document.getElementById('totalExits').textContent = stats.exit_count;
                         
                         // Update alert logs
-                        if (data.recent_alerts && data.recent_alerts.length > 0) {
-                            updateAlertLogs(data.recent_alerts);
-                        }
+                        updateAlertLogs(data.recent_alerts || []);
+                        const unavailable = Object.entries(data.models || {}).filter(([, ready]) => !ready).map(([name]) => name.toUpperCase());
+                        document.getElementById('modelStatus').textContent = unavailable.length ? 'Unavailable models · ' + unavailable.join(', ') : '';
+                        const email = data.email_delivery;
+                        document.getElementById('emailDelivery').textContent = email?.enabled
+                            ? `Email · ${email.queued} pending · ${email.accepted} accepted by server · ${email.failed + email.dropped} failed`
+                            : 'Email delivery off';
                     }
                 })
                 .catch(error => console.error('Error updating stats:', error));
@@ -817,8 +933,16 @@ def index():
             alerts.reverse().forEach(alert => {
                 const alertDiv = document.createElement('div');
                 alertDiv.className = 'alert-item';
-                const timestamp = new Date(alert.timestamp).toLocaleTimeString();
-                alertDiv.innerHTML = `<strong>${timestamp}</strong> - ${alert.type.toUpperCase()}: ${alert.message}`;
+                const timestamp = alert.timestamp ? new Date(alert.timestamp).toLocaleTimeString() : '';
+                const atype = alert.alert_type || alert.type || 'alert';
+                alertDiv.textContent = `${timestamp} · ${atype.toUpperCase()} · ${alert.message}`;
+                if (alert.incident_id) {
+                    const replay = document.createElement('a');
+                    replay.href = '/incidents?id=' + encodeURIComponent(alert.incident_id);
+                    replay.textContent = ' Open replay';
+                    replay.style.color = 'inherit';
+                    alertDiv.append(replay);
+                }
                 alertLogsContainer.appendChild(alertDiv);
             });
         }
@@ -833,7 +957,7 @@ def index():
                 body: JSON.stringify(data)
             })
             .then(response => response.json())
-            .then(data => console.log('Parameter updated:', data))
+            .then(data => document.getElementById('actionStatus').textContent = data.error || data.status)
             .catch(error => console.error('Error:', error));
         }
         
@@ -841,18 +965,18 @@ def index():
             fetch('/trigger_alert', { method: 'POST' })
                 .then(response => response.json())
                 .then(data => {
-                    alert('Manual alert triggered: ' + data.message);
+                    document.getElementById('actionStatus').textContent = data.message || 'Alert request failed';
                     updateStats(); // Refresh stats immediately
                 })
                 .catch(error => console.error('Error:', error));
         }
         
         function resetStats() {
-            if (confirm('Are you sure you want to reset all statistics and logs?')) {
+            if (confirm('Reset the live statistics? Saved alerts will stay available.')) {
                 fetch('/reset_stats', { method: 'POST' })
                     .then(response => response.json())
                     .then(data => {
-                        alert('Statistics and logs reset successfully');
+                        document.getElementById('actionStatus').textContent = data.status;
                         updateStats();
                         document.getElementById('alertLogs').innerHTML = '<div class="alert-item">Statistics reset - No alerts</div>';
                     })
@@ -877,9 +1001,8 @@ def index():
                 fetch('/emergency_stop', { method: 'POST' })
                     .then(response => response.json())
                     .then(data => {
-                        alert(data.message);
-                        document.getElementById('videoOverlay').textContent = 'System Stopped';
-                        clearInterval(statsUpdateInterval);
+                        document.getElementById('actionStatus').textContent = data.message;
+                        refreshHealth();
                     })
                     .catch(error => console.error('Error:', error));
             }
@@ -892,78 +1015,82 @@ def index():
             }, 2000);
         };
         
-        // Add connection status indicator
-        let connectionLost = false;
-        setInterval(() => {
+        const statusLabels = {
+            healthy: 'Live feed', starting: 'Starting camera', reconnecting: 'Reconnecting',
+            stale: 'Waiting for a fresh frame', stopped: 'Camera stopped', offline: 'Dashboard disconnected'
+        };
+
+        function showCameraState(state) {
+            const pill = document.getElementById('videoOverlay');
+            pill.dataset.state = state;
+            const label = statusLabels[state] || state;
+            if (pill.textContent !== label) pill.textContent = label;
+            if (state !== 'healthy') document.getElementById('currentPeople').textContent = '—';
+        }
+
+        function refreshHealth() {
             fetch('/health_check')
                 .then(response => {
-                    if (connectionLost) {
-                        document.getElementById('videoOverlay').textContent = 'System Active';
-                        connectionLost = false;
-                    }
+                    if (!response.ok) throw new Error('Health endpoint unavailable');
+                    return response.json();
                 })
-                .catch(() => {
-                    if (!connectionLost) {
-                        document.getElementById('videoOverlay').textContent = 'Connection Lost';
-                        connectionLost = true;
-                    }
-                });
-        }, 5000);
+                .then(health => {
+                    showCameraState(health.status);
+                    const text = health.dropped_frames ? health.dropped_frames + ' source frames skipped' : '';
+                    document.getElementById('captureStats').textContent = text;
+                })
+                .catch(() => showCameraState('offline'));
+        }
+
+        setInterval(refreshHealth, 1500);
     </script>
 </body>
 </html>
     """)
 
+# Leave four server threads available for camera controls and health probes.
+stream_slots = threading.BoundedSemaphore(4)
+
+
+@lru_cache(maxsize=1)
+def waiting_frame():
+    image = np.zeros((720, 1280, 3), dtype=np.uint8)
+    cv2.putText(image, "Waiting for a current camera frame", (350, 360),
+                cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
+    ok, encoded = cv2.imencode(".jpg", image)
+    if not ok:
+        raise RuntimeError("Unable to encode the standby image")
+    return encoded.tobytes()
+
+
 @app.route('/video_feed')
 def video_feed():
+    if not stream_slots.acquire(blocking=False):
+        return jsonify(error="All video streams are in use"), 503, {"Retry-After": "2"}
+
     def generate_frames():
-        global detector
+        previous = None
         while True:
-            try:
-                if detector and detector.export_frame is not None:
-                    frame = detector.get_export_frame()
-                    if frame is None:
-                        continue
-                        
-                    ret, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
-                    if not ret:
-                        continue
-                        
-                    frame_bytes = buffer.tobytes();
-                    yield (b'--frame\r\n'
-                           b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
-                else:
-                    # Loading frame
-                    loading_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-                    cv2.putText(loading_frame, "Initializing Safeguard System...", 
-                              (350, 360), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
-                    ret, buffer = cv2.imencode('.jpg', loading_frame)
-                    if ret:
-                        frame_bytes = buffer.tobytes();
-                        yield (b'--frame\r\n'
-                               b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
-                
-                time.sleep(0.033)  # ~30 FPS
-                
-            except Exception as e:
-                logger.error(f"Error generating frame: {e}")
-                error_frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-                cv2.putText(error_frame, f"Stream Error: {str(e)[:50]}", 
-                          (50, 360), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
-                ret, buffer = cv2.imencode('.jpg', error_frame)
-                if ret:
-                    frame_bytes = buffer.tobytes();
-                    yield (b'--frame\r\n'
-                           b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n')
-                time.sleep(1)
-    
-    return Response(generate_frames(), mimetype='multipart/x-mixed-replace; boundary=frame')
+            current = detector.get_stream_jpeg() if detector else None
+            frame = current if current is not None else waiting_frame()
+            if frame is not previous or current is None:
+                yield b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + frame + b'\r\n'
+                previous = frame
+            time.sleep(0.1 if current is not None else 0.5)
+
+    response = Response(generate_frames(), mimetype='multipart/x-mixed-replace; boundary=frame',
+                        headers={"Cache-Control": "no-store"})
+    response.call_on_close(stream_slots.release)
+    return response
 
 @app.route('/start_camera', methods=['POST'])
 def start_camera():
+    global camera_initialized          # FIX #23 — allow re-init if previously failed
     try:
         initialize_camera()
-        return jsonify({"message": "Safeguard Camera started successfully" if camera_initialized else "Failed to start camera"})
+        if not camera_initialized or not detector or not detector.running:
+            return jsonify({"message": "Failed to start camera"}), 503
+        return jsonify({"message": "Safeguard Camera started successfully"})
     except Exception as e:
         logger.error(f"Error starting camera: {e}")
         return jsonify({"message": f"Error starting camera: {str(e)}"}), 500
@@ -973,11 +1100,13 @@ def update_parameters():
     global detector
     try:
         if detector:
-            params = request.get_json()
+            params = request.get_json(silent=True)
             detector.update_parameters(params)
             return jsonify({"status": "Parameters updated", "params": params})
         return jsonify({"status": "Detector not initialized"}), 400
     except Exception as e:
+        if isinstance(e, ValueError):
+            return jsonify({"error": str(e)}), 400
         logger.error(f"Error updating parameters: {e}")
         return jsonify({"status": f"Error: {str(e)}"}), 500
 
@@ -997,7 +1126,11 @@ def trigger_alert():
     global detector
     try:
         if detector:
-            detector.alert_system.log_alert('manual', 'Manual alert triggered from web interface')
+            # FIX #12 — use fire() which enforces cooldown, not the raw log_alert()
+            event = detector.alert_system.fire('manual', 'Manual alert triggered from web interface',
+                                       frame_reference=None)
+            if event is None:
+                return jsonify({"message": "Manual alert suppressed by cooldown"}), 429
             return jsonify({"message": "Manual alert triggered and logged"})
         return jsonify({"message": "Detector not initialized"}), 400
     except Exception as e:
@@ -1010,7 +1143,7 @@ def reset_stats():
     try:
         if detector:
             detector.reset_statistics()
-            return jsonify({"status": "Statistics and logs reset successfully"})
+            return jsonify({"status": "Live statistics reset. Saved alert history retained."})
         return jsonify({"status": "Detector not initialized"}), 400
     except Exception as e:
         logger.error(f"Error resetting stats: {e}")
@@ -1021,7 +1154,8 @@ def emergency_stop():
     global detector
     try:
         if detector:
-            detector.stop_detection()
+            with camera_lock:
+                detector.stop_detection()
             return jsonify({"message": "Emergency stop activated - System stopped"})
         return jsonify({"message": "System already stopped"}), 400
     except Exception as e:
@@ -1029,14 +1163,20 @@ def emergency_stop():
         return jsonify({"message": f"Error: {str(e)}"}), 500
 
 @app.route('/health_check')
+@app.get('/readyz')
 def health_check():
     global detector
-    return jsonify({
-        "status": "healthy",
-        "detector_running": detector.running if detector else False,
-        "camera_initialized": camera_initialized,
-        "timestamp": datetime.now().isoformat()
-    })
+    running = bool(detector and detector.running)
+    last = detector.last_frame_at if detector else None
+    age = time.monotonic() - last if last is not None else None
+    state = "stopped"
+    if running:
+        state = "reconnecting" if getattr(detector, "reconnecting", False) else "starting"
+        if not getattr(detector, "reconnecting", False) and age is not None:
+            state = "healthy" if age < 10 else "stale"
+    return jsonify({"status": state, "detector_running": running, "camera_initialized": camera_initialized,
+                    "frame_age_sec": age, "dropped_frames": getattr(detector.cap, "dropped_frames", 0) if hasattr(detector, "cap") else 0, "timestamp": datetime.now().isoformat()}), (503 if request.path == "/readyz" and state != "healthy" else 200), {"Cache-Control": "no-store"}
+
 
 @app.route('/export_analytics')
 def export_analytics():
@@ -1075,73 +1215,21 @@ def export_analytics():
 
 @app.route('/download_logs')
 def download_logs():
-    """Download system logs"""
+    """FIX #16 — serve the real alerts.jsonl file as a download instead of stale hardcoded HTML."""
     try:
-        return render_template_string("""
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Safeguard System Logs</title>
-    <style>
-        body { font-family: 'Inter', sans-serif; margin: 20px; background: linear-gradient(135deg, #1a1a1a, #2d2d2d); color: #DABFC8; }
-        .log-container { background: rgba(218, 191, 200, 0.1); padding: 25px; border-radius: 15px; margin: 15px 0; border: 1px solid rgba(255, 255, 255, 0.2); }
-        .log-entry { margin: 8px 0; padding: 10px; background: rgba(255, 255, 255, 0.05); border-left: 3px solid #ED0021; border-radius: 5px; }
-        h1 { color: #ED0021; text-align: center; font-size: 2.5rem; margin-bottom: 30px; }
-        h3 { color: #DABFC8; border-bottom: 2px solid #ED0021; padding-bottom: 10px; }
-        .status { background: linear-gradient(135deg, #4CAF50, #66BB6A); color: white; padding: 10px 20px; border-radius: 20px; display: inline-block; margin: 10px 0; }
-        button { background: linear-gradient(135deg, #ED0021, #FF5252); color: white; border: none; padding: 15px 30px; border-radius: 10px; cursor: pointer; font-size: 1rem; transition: all 0.3s ease; }
-        button:hover { transform: translateY(-2px); box-shadow: 0 10px 20px rgba(237, 0, 33, 0.3); }
-    </style>
-</head>
-<body>
-    <h1>📊 Safeguard System Logs - FIXED VERSION</h1>
-    
-    <div class="status">✅ System Status: All Issues Resolved</div>
-    
-    <div class="log-container">
-        <h3>🔧 Fixed Issues</h3>
-        <div class="log-entry">✅ JSON Serialization Error - Fixed tuple keys issue</div>
-        <div class="log-entry">✅ Centroid Tracking - Now shows unique IDs with bounding boxes</div>
-        <div class="log-entry">✅ Zone Heatmap - Accurate zone-based analytics implemented</div>
-        <div class="log-entry">✅ Pose Detection - Improved accuracy for standing/sitting/lying detection</div>
-        <div class="log-entry">✅ Real-time Alerts - Live alert logging and display system</div>
-        <div class="log-entry">✅ Analytics System - Robust real-time data fetching</div>
-    </div>
-    
-    <div class="log-container">
-        <h3>📈 Current Session Analytics</h3>
-        <div class="log-entry">System initialized: {{ timestamp }}</div>
-        <div class="log-entry">Enhanced Features: Accurate Person Tracking, Improved Pose Detection, Zone Analytics</div>
-        <div class="log-entry">Real-time Systems: Live alerts, Statistics updates, Error handling</div>
-        <div class="log-entry">Privacy: Face blurring enabled by default</div>
-        <div class="log-entry">Performance: Optimized for 30 FPS real-time processing</div>
-    </div>
-    
-    <div class="log-container">
-        <h3>🎯 Key Improvements</h3>
-        <div class="log-entry">Unique ID Tracking: Each person gets assigned unique ID with bounding box</div>
-        <div class="log-entry">Accurate Pose Classification: Better standing/sitting/lying detection</div>
-        <div class="log-entry">Zone-based Heatmap: 6x6 grid with accurate occupancy tracking</div>
-        <div class="log-entry">Real-time Alert Logs: Live alert display in web interface</div>
-        <div class="log-entry">Robust Error Handling: Better exception management and recovery</div>
-        <div class="log-entry">JSON Serialization: All data properly serializable for API</div>
-    </div>
-    
-    <div class="log-container">
-        <h3>⚙️ System Configuration</h3>
-        <div class="log-entry">Camera Resolution: 1280x720 @ 30 FPS</div>
-        <div class="log-entry">Detection Models: YOLOv8n (Person Detection), MediaPipe (Pose Estimation)</div>
-        <div class="log-entry">Tracking Algorithm: Enhanced Centroid Tracker with improved accuracy</div>
-        <div class="log-entry">Zone Grid: 6x6 analysis zones with heatmap overlay</div>
-        <div class="log-entry">Alert System: Real-time logging with cooldown management</div>
-    </div>
-    
-    <button onclick="window.close()">Close Logs</button>
-</body>
-</html>
-        """, timestamp=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        from flask import send_file
+        log_path = detector.alert_system.log_file if detector else os.path.join('logs', 'alerts.jsonl')
+        if os.path.exists(log_path) and os.path.getsize(log_path) > 0:
+            filename = f"safeguard_alerts_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jsonl"
+            return send_file(
+                log_path,
+                as_attachment=True,
+                download_name=filename,
+                mimetype='application/x-ndjson'
+            )
+        return jsonify({"message": "No alert logs available yet."}), 404
     except Exception as e:
-        logger.error(f"Error generating logs page: {e}")
+        logger.error(f"Error downloading logs: {e}")
         return jsonify({"error": str(e)}), 500
 
 @app.route('/analytics_dashboard')
@@ -1161,7 +1249,6 @@ def analytics_dashboard():
             background-blend-mode: overlay, multiply;
             box-shadow: inset 0 0 150px rgba(0, 0, 0, 0.8);
             color: #fff;
-            font-family: 'Segoe UI', sans-serif;
             min-height: 100vh;
         }
         .dashboard { 
@@ -1293,11 +1380,21 @@ def analytics_dashboard():
                             data.recent_alerts.forEach(alert => {
                                 const alertDiv = document.createElement('div');
                                 alertDiv.className = 'alert-log';
-                                alertDiv.innerHTML = `<strong>${new Date(alert.timestamp).toLocaleTimeString()}</strong> - ${alert.type.toUpperCase()}: ${alert.message}`;
+                                const timestamp = alert.timestamp ? new Date(alert.timestamp).toLocaleTimeString() : '';
+                                const atype = alert.alert_type || alert.type || 'alert';
+                                alertDiv.textContent = `${timestamp} · ${atype.toUpperCase()} · ${alert.message}`;
                                 alertContainer.appendChild(alertDiv);
                             });
                         } else {
                             alertContainer.innerHTML = '<div class="alert-log">No recent alerts</div>';
+                        }
+
+                        // Update system status element
+                        const statusEl = document.getElementById('systemStatus');
+                        if (statusEl) {
+                            const isActive = (data.system_status === 'active');
+                            statusEl.textContent = isActive ? 'ACTIVE' : 'INACTIVE';
+                            statusEl.className = 'metric ' + (isActive ? 'status-active' : 'status-inactive');
                         }
                     }
                 })
@@ -1309,7 +1406,7 @@ def analytics_dashboard():
     </script>
 </head>
 <body>
-    <button onclick="window.location.href='http://localhost:3001'" class="back-btn">
+    <button onclick="window.location.href=window.location.origin" class="back-btn">
         ← Back
     </button>
     <h1>📊 Safeguard Analytics Dashboard</h1>
@@ -1356,7 +1453,7 @@ def analytics_dashboard():
         
         <div class="card">
             <h3>🕒 System Status</h3>
-            <div class="metric status-active">ACTIVE</div>
+            <div class="metric" id="systemStatus">LOADING</div>
             <p>Last Updated: <span id="timestamp">--</span></p>
         </div>
         
@@ -1374,38 +1471,36 @@ def analytics_dashboard():
         logger.error(f"Error generating dashboard: {e}")
         return jsonify({"error": str(e)}), 500
 
-if __name__ == '__main__':
-    # Create necessary directories
-    os.makedirs('./logs', exist_ok=True)
-    
-    print("=" * 70)
-    print("🚀 Starting Safeguard Surveillance System - FIXED VERSION")
-    print("=" * 70)
-    print("🔧 FIXES IMPLEMENTED:")
-    print("  ✅ JSON Serialization Error - Resolved tuple keys issue")
-    print("  ✅ Accurate Centroid Tracking - Unique IDs with bounding boxes")
-    print("  ✅ Improved Zone Heatmap - 6x6 grid with proper analytics")
-    print("  ✅ Enhanced Pose Detection - Better standing/sitting/lying accuracy")
-    print("  ✅ Real-time Alert System - Live logging and display")
-    print("  ✅ Robust Error Handling - Better exception management")
-    print("=" * 70)
-    print("🌟 ENHANCED FEATURES:")
-    print("  🎯 Person Detection & Tracking with Unique IDs")
-    print("  🤸 Improved Pose Estimation & Fall Detection")
-    print("  🔒 Face Processing & Privacy Protection")
-    print("  🗺️ Accurate Zone-based Analytics & Heatmap")
-    print("  📊 Precise Entry/Exit Counting")
-    print("  ✅ Real-time Email & Alert System")
-    print("  ✅ Comprehensive Web Dashboard")
-    print("=" * 60)
-    print("🌐 Access the system at: http://localhost:8080")
-    print("📊 Analytics Dashboard: http://localhost:8080/analytics_dashboard")
-    print("=" * 60)
-    
+def main():
+    import argparse
+    from waitress import serve
+
+    parser = argparse.ArgumentParser(description="Run the Safeguard monitoring service")
+    parser.add_argument("--production", action="store_true",
+                        help="Require configured operator access and start the selected camera on boot")
+    args = parser.parse_args()
+    if args.production:
+        for setting in ("SAFEGUARD_SOURCE", "SAFEGUARD_OPERATOR_PASSWORD"):
+            if not os.getenv(setting):
+                parser.error(f"{setting} is required in production mode")
+
+    def terminate(signum, frame):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, terminate)
     try:
-        app.run(debug=False, host='0.0.0.0', port=8080, threaded=True)
-    except KeyboardInterrupt:
-        print("\n🛑 Shutting down Safeguard System...")
-        if detector:
-            detector.cleanup()
-        print("✅ System shutdown complete.")
+        if args.production:
+            initialize_camera()
+            if not camera_initialized:
+                raise SystemExit("Camera initialization failed")
+
+        # One process owns the camera. Stream admission leaves capacity for controls.
+        serve(app, host="127.0.0.1", port=int(os.getenv("SAFEGUARD_PORT", "8080")),
+              threads=8, max_request_body_size=65536, expose_tracebacks=False)
+    finally:
+        atexit.unregister(_cleanup_handler)
+        _cleanup_handler()
+
+
+if __name__ == "__main__":
+    main()

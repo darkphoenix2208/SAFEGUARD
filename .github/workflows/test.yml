@@ -32,22 +32,48 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run full test suite
-        # Runs all four test files:
-        #   test_core.py            — 41 unit tests, always runs (no models/videos needed)
-        #   test_id_relinker.py     — 9 IDRelinker unit tests, always runs (pure Python)
-        #   test_dwell_accumulation.py — integration test, SKIPPED in CI because
-        #                               test_proximity.mp4 (~11 MB) is not committed to
-        #                               the repository (large binary). Run locally with the
-        #                               video file present. Skips are shown in CI output,
-        #                               NOT silently omitted.
         run: |
-          pytest tests/ -v --tb=short \
+          python -m pytest tests/ -v --tb=short \
             --cov=modules --cov-report=term-missing \
-            --ignore=tests/test_app.py
+            --cov-report=xml
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
         if: always()
         with:
           name: coverage-report
-          path: .coverage
+          path: coverage.xml
+
+  frontend:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        project: [LandingPage, DirectoryManager]
+    defaults:
+      run:
+        working-directory: frontend/${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  browser-demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --check static/guided-demo.js
+      - run: node --check static/incidents.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Safeguard-browser-demo
+          path: |
+            static/guided-demo.html
+            static/guided-demo.js
+            static/workspace.css

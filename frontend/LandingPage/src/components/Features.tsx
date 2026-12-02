@@ -35,7 +35,7 @@ const Features = () => {
     },
     {
       title: "YOLOv8 Object Detection",
-      description: "State-of-the-art real-time object recognition and classification with 99.9% accuracy",
+      description: "State-of-the-art real-time object recognition and classification on recorded or live video",
       icon: Camera,
       color: "text-orange-500",
       bgColor: "bg-orange-500/10",
@@ -182,12 +182,12 @@ const Features = () => {
                   <p className="text-muted-foreground">Pose Detection</p>
                 </div>
                 <div className="text-center group hover:scale-105 transition-transform duration-300">
-                  <div className="text-4xl font-bold text-primary mb-2 group-hover:animate-bounce">99.9%</div>
-                  <p className="text-muted-foreground">Accuracy Rate</p>
+                  <div className="text-4xl font-bold text-primary mb-2 group-hover:animate-bounce">6 clips</div>
+                  <p className="text-muted-foreground">Evaluation set</p>
                 </div>
                 <div className="text-center group hover:scale-105 transition-transform duration-300">
-                  <div className="text-4xl font-bold text-primary mb-2 group-hover:animate-bounce">&lt;1s</div>
-                  <p className="text-muted-foreground">Response Time</p>
+                  <div className="text-4xl font-bold text-primary mb-2 group-hover:animate-bounce">JSONL</div>
+                  <p className="text-muted-foreground">Event records</p>
                 </div>
               </div>
             </div>

@@ -7,6 +7,8 @@ All overlay numbers come directly from YOLO+ByteTrack output on that frame.
 False-positive guard: zone breach only fires after MIN_BREACH_FRAMES consecutive frames.
 """
 
+from modules.zone_events import ZoneDwell
+from modules.config_loader import get_config
 import cv2
 import numpy as np
 from ultralytics import YOLO
@@ -21,21 +23,11 @@ CONF_THRESHOLD = 0.30
 PERSON_CLASS_ID = 0
 
 # Danger-zone polygon in normalised [0,1] coords (x,y)
-DANGER_ZONE_NORM = np.array([
-    [0.05, 0.35],
-    [0.50, 0.35],
-    [0.50, 0.95],
-    [0.05, 0.95],
-], dtype=np.float32)
+ZONE_CONFIG = get_config("cam_01")["zone_intrusion"]
+DANGER_ZONE_NORM = np.array(ZONE_CONFIG["danger_zone_norm"], dtype=np.float32)
+DWELL_THRESHOLD_SEC = ZONE_CONFIG["dwell_threshold_sec"]
+MIN_BREACH_FRAMES = ZONE_CONFIG["min_consec_frames"]
 
-# Dwell-time threshold for alert (seconds of VIDEO time, not wall-clock)
-DWELL_THRESHOLD_SEC = 1.0
-
-# False-positive guard: person must be in zone for this many consecutive
-# frames before the alert banner fires. At 30fps, 8 frames = ~0.27s.
-MIN_BREACH_FRAMES = 8
-
-# ─── Helpers ──────────────────────────────────────────────────────
 COCO_NAMES = {
     0:'person',1:'bicycle',2:'car',3:'motorcycle',4:'airplane',5:'bus',
     6:'train',7:'truck',8:'boat',9:'traffic light',10:'fire hydrant',
@@ -115,8 +107,7 @@ def main():
     # ── Per-track state (keyed by ByteTrack integer ID) ──
     # entry_frame: frame index when this track first entered the zone
     # consec_frames: how many consecutive frames it has been inside the zone
-    track_zone_entry_frame = {}   # track_id -> frame_idx when first entered zone
-    track_consec_in_zone   = {}   # track_id -> consecutive in-zone frame count
+    zone_dwell = ZoneDwell(ZONE_CONFIG)
 
     frame_idx = 0
     total_people_seen = 0
@@ -141,6 +132,7 @@ def main():
             tracker="bytetrack.yaml",
         )
         if results is None or len(results) == 0:
+            zone_dwell.history.clear()
             writer.write(frame)
             print(f"  Frame {frame_idx:04d}: no results")
             continue
@@ -155,6 +147,12 @@ def main():
         # ByteTrack assigns .id; fall back to None if tracking not initialised
         track_ids = boxes.id.int().cpu().tolist() if boxes.id is not None else [None] * len(boxes)
 
+        centers = {}
+        for box, track_id in zip(boxes, track_ids):
+            if int(box.cls[0]) == PERSON_CLASS_ID and track_id is not None:
+                x1, y1, x2, y2 = map(int, box.xyxy[0])
+                centers[track_id] = ((x1 + x2) // 2, (y1 + y2) // 2)
+        zone_events = zone_dwell.update(centers, out_w, out_h, frame_idx / src_fps)
         for box, track_id in zip(boxes, track_ids):
             cls_id = int(box.cls[0])
             conf   = float(box.conf[0])
@@ -167,28 +165,9 @@ def main():
                 box_color = (0, 200, 0)
 
                 # ── Danger zone: dwell time in VIDEO seconds ──
-                if point_in_polygon((cx, cy), zone_px) and track_id is not None:
-                    active_zone_ids.add(track_id)
-
-                    # Record entry frame if first time in zone
-                    if track_id not in track_zone_entry_frame:
-                        track_zone_entry_frame[track_id] = frame_idx
-                        track_consec_in_zone[track_id] = 1
-                    else:
-                        track_consec_in_zone[track_id] = track_consec_in_zone.get(track_id, 0) + 1
-
-                    # Dwell = video frames elapsed / fps — NEVER wall-clock
-                    entry_frame = track_zone_entry_frame[track_id]
-                    dwell_video_sec = (frame_idx - entry_frame) / src_fps
-                    consec = track_consec_in_zone[track_id]
-
-                    # Clamp: dwell can never exceed total video duration
-                    dwell_video_sec = min(dwell_video_sec, video_duration)
-
-                    # Alert fires only when BOTH conditions are met:
-                    #   1. dwell >= threshold in video-time seconds
-                    #   2. consecutive in-zone frames >= MIN_BREACH_FRAMES (FP guard)
-                    if dwell_video_sec >= DWELL_THRESHOLD_SEC and consec >= MIN_BREACH_FRAMES:
+                if track_id in zone_events:
+                    dwell_video_sec, consec, breach = zone_events[track_id]
+                    if breach:
                         zone_breach_ids.append(track_id)
                         box_color = (0, 0, 255)
                         cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 0, 255), 3)
@@ -213,13 +192,6 @@ def main():
                 cv2.putText(frame, f"{label} {conf:.2f}",
                             (x1, y1 - 6), cv2.FONT_HERSHEY_SIMPLEX,
                             0.45, (255, 150, 0), 1)
-
-        # Reset consecutive counter for tracks that LEFT the zone this frame
-        for tid in list(track_consec_in_zone.keys()):
-            if tid not in active_zone_ids:
-                # Track has left zone — reset consecutive counter and entry frame
-                track_consec_in_zone.pop(tid, None)
-                track_zone_entry_frame.pop(tid, None)
 
         total_people_seen = max(total_people_seen, n_people)
 

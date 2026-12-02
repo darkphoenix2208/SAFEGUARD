@@ -711,8 +711,11 @@ class Enhanced2A2SDetector:
         cv2.destroyAllWindows()
 
 # Flask Web Application
+from modules.web_access import configure_access
+
 app = Flask(__name__)
-CORS(app)
+configure_access(app)
+CORS(app, origins=['http://localhost:3000', 'http://localhost:3001'])
 
 # Global variables
 cap = None
@@ -2060,7 +2063,7 @@ if __name__ == '__main__':
     print("=" * 60)
     
     try:
-        app.run(debug=False, host='0.0.0.0', port=5000, threaded=True)
+        app.run(debug=False, host='127.0.0.1', port=5000, threaded=True)
     except KeyboardInterrupt:
         print("\n🛑 Shutting down Enhanced 2A2S System...")
         if detector:
