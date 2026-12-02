@@ -1490,11 +1490,23 @@ def main():
     parser = argparse.ArgumentParser(description="Run the Safeguard monitoring service")
     parser.add_argument("--production", action="store_true",
                         help="Require configured operator access and start the selected camera on boot")
+    parser.add_argument("--cpu-threads", type=int, help="Set the PyTorch CPU thread count")
+    parser.add_argument("--opencv-threads", type=int, help="Set the OpenCV thread count")
     args = parser.parse_args()
     if args.production:
         for setting in ("SAFEGUARD_SOURCE", "SAFEGUARD_OPERATOR_PASSWORD"):
             if not os.getenv(setting):
                 parser.error(f"{setting} is required in production mode")
+
+    for name, count in (("--cpu-threads", args.cpu_threads), ("--opencv-threads", args.opencv_threads)):
+        if count is not None and count < 1:
+            parser.error(f"{name} must be positive")
+    if args.cpu_threads is not None:
+        import torch
+
+        torch.set_num_threads(args.cpu_threads)
+    if args.opencv_threads is not None:
+        cv2.setNumThreads(args.opencv_threads)
 
     def terminate(signum, frame):
         raise SystemExit(0)

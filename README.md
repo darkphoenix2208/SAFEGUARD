@@ -63,7 +63,19 @@ Validate with clips from the intended camera covering shifts, lighting, occlusio
 
 ## Benchmark a faster profile
 
-Start with the default PPE size of 640. For the same clip and labels, rerun the evaluation with `--ppe-image-size 416 --pixelated-preview`. The pixelated preview bypasses face scanning while both YOLO models still read the original frame. A smaller PPE input can miss small or distant items. Compare PPE and possible-fall recall before setting `ppe_detection.image_size: 416` in the camera profile and `SAFEGUARD_PREVIEW=pixelated` in the service environment.
+Start with the default input size of 640 for both models. For the same clips and labels, compare smaller inputs with `--person-image-size` and `--ppe-image-size`. Use `--pixelated-preview` to bypass face scanning while the models continue to read the original frame. Smaller inputs can miss distant workers or equipment. Compare each alert type against labels before changing the camera profile.
+
+For a repeatable validation run, set targets that match the camera and the incidents you want to detect. This example sets illustrative thresholds for a zone-labeled clip.
+
+```console
+python evaluate_video.py site-clip.mp4 --zone zone.json --labels expected.json --alert-type zone_intrusion --warmup 5 --cpu-threads 2 --opencv-threads 2 --person-image-size 512 --ppe-image-size 416 --pixelated-preview --min-fps 2 --max-p95-ms 800 --min-precision 0.9 --min-recall 0.9
+```
+
+The command exits with status 1 when a requested check fails, including when a scored alert type lacks evidence for a required precision or recall value. With `--max-false-alerts-per-hour`, the command checks unexpected alerts against the clip duration. Use longer, representative recordings for this rate. The p95 measurement covers processing a frame, including decode and preview encoding, during recorded replay. Measure live camera and alert delivery latency separately.
+
+On the bundled 60-frame zone excerpt, the 512/416 profile processed 2.76 FPS with 455 ms p95 frame processing time and matched the single labeled zone alert. A 416/416 run reached 3.00 FPS and missed that alert. Both runs used pixelated preview and two threads each for PyTorch and OpenCV. This excerpt does not cover PPE or fall accuracy.
+
+To deploy a validated profile, set `person_image_size` and `ppe_detection.image_size` in the camera's YAML configuration. Set `SAFEGUARD_PREVIEW=pixelated` if the evaluation used that preview. Pass the same thread settings to the service with `python app.py --production --cpu-threads 2 --opencv-threads 2`.
 
 For a CUDA comparison, install the CUDA-enabled PyTorch build for the target machine and pass `--device cuda`. This moves both YOLO models to the GPU. MediaPipe pose estimation and OpenCV preview processing still use the CPU. Compare throughput and per-stage latency on the same footage, then use `device: cuda` in the camera profile if the machine meets the deployment target.
 

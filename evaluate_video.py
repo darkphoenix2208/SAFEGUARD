@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 from statistics import median
-from math import ceil
+from math import ceil, isfinite
 
 import cv2
 
@@ -67,7 +67,42 @@ def event_metrics(score):
     }
 
 
-def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zone=None, device=None, ppe_image_size=None):
+def acceptance_checks(report, *, min_fps=None, min_precision=None, min_recall=None,
+                      max_p95_ms=None, max_false_alerts_per_hour=None):
+    checks = {}
+
+    def check(name, measured, target, maximum=False):
+        if target is None:
+            return
+        passed = measured is not None and (measured <= target if maximum else measured >= target)
+        checks[name] = {"measured": measured, "target": target, "passed": passed}
+
+    check("processing_fps", report["processing_fps"], min_fps)
+    check("frame_latency_p95_ms", report["frame_latency_p95_ms"], max_p95_ms, maximum=True)
+    evaluation = report.get("evaluation", {})
+    metrics = evaluation.get("metrics", {}).get("by_type", {})
+    if min_precision is not None or min_recall is not None:
+        kinds = evaluation.get("alert_types") or sorted(metrics)
+        if not kinds:
+            checks["alert_coverage"] = {"measured": 0, "target": 1, "passed": False}
+        for kind in kinds:
+            result = metrics.get(kind, {})
+            check(f"{kind}.precision", result.get("precision"), min_precision)
+            check(f"{kind}.recall", result.get("recall"), min_recall)
+    if max_false_alerts_per_hour is not None:
+        counts = evaluation.get("metrics", {}).get("overall", {})
+        unexpected = counts.get("unexpected")
+        seconds = report["frames"] / report["source_fps"]
+        rate = 3600 * unexpected / seconds if unexpected is not None and seconds > 0 else None
+        check("false_alerts_per_hour", rate, max_false_alerts_per_hour, maximum=True)
+    if checks:
+        checks["ppe_checkpoint_available"] = {"measured": report["ppe_available"], "target": True,
+                                              "passed": report["ppe_available"]}
+    return {"passed": all(result["passed"] for result in checks.values()), "checks": checks}
+
+
+def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zone=None,
+             device=None, person_image_size=None, ppe_image_size=None):
     from modules.enhanced_detector import Enhanced2A2SDetector
 
     capture = cv2.VideoCapture(str(video))
@@ -78,7 +113,7 @@ def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zo
             log = Path(directory) / "alerts.jsonl"
             detector = Enhanced2A2SDetector(
                 capture, camera, alert_path=log, enable_notifications=False, replay=True,
-                device=device, ppe_image_size=ppe_image_size,
+                device=device, person_image_size=person_image_size, ppe_image_size=ppe_image_size,
             )
             try:
                 detector.profile = []
@@ -112,10 +147,13 @@ def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zo
                     "video": str(video), "camera": camera, "frames": detector.frame_count,
                     "device": detector.device, "person_checkpoint": detector.model_version,
                     "ppe_checkpoint": detector.ppe_detector.model_path,
+                    "person_image_size": detector.person_image_size,
                     "ppe_image_size": detector.ppe_detector.image_size,
                     "pixelated_preview": pixelated_preview,
                     "ppe_available": detector.ppe_detector.model_available, "zone": detector.zone_settings,
-                    "source_fps": detector.fps, "processing_fps": round(len(measured) / sum(measured), 2),
+                    "source_fps": detector.fps,
+                    "processing_fps": round(len(measured) / sum(measured), 4),
+                    "frame_latency_p95_ms": round(sorted(measured)[ceil(.95 * len(measured)) - 1] * 1000, 2),
                     "people_observations": detector.stats["total_detections"],
                     "alerts_by_type": dict(Counter(event["alert_type"] for event in events)),
                     "events": events, "stage_timings_ms": timings, "warmup_frames": warmup,
@@ -139,6 +177,13 @@ def main():
     parser.add_argument("--cpu-threads", type=int)
     parser.add_argument("--opencv-threads", type=int)
     parser.add_argument("--device", choices=("cpu", "cuda"), help="Override the camera profile's compute device")
+    parser.add_argument("--person-image-size", type=int, help="Override the person model input size for this run")
+    parser.add_argument("--min-fps", type=float, help="Fail below this processing throughput")
+    parser.add_argument("--max-p95-ms", type=float, help="Fail above this processing time per frame in milliseconds")
+    parser.add_argument("--min-precision", type=float, help="Require at least this precision for each scored alert type")
+    parser.add_argument("--min-recall", type=float, help="Require at least this recall for each scored alert type")
+    parser.add_argument("--max-false-alerts-per-hour", type=float,
+                        help="Fail above this unexpected-alert rate across the selected alert types")
     parser.add_argument("--ppe-image-size", type=int, help="Override the PPE model input size for this run")
     parser.add_argument("--pixelated-preview", action="store_true")
     args = parser.parse_args()
@@ -157,16 +202,30 @@ def main():
         parser.error("--alert-type requires --labels")
     if args.labels and args.max_frames is not None:
         parser.error("Score labels against a complete clip")
+    for target in (args.min_fps, args.max_p95_ms):
+        if target is not None and (not isfinite(target) or target <= 0):
+            parser.error("Performance targets must be finite positive numbers")
+    quality_targets = (args.min_precision, args.min_recall)
+    false_alert_target = args.max_false_alerts_per_hour
+    if (any(target is not None for target in quality_targets) or false_alert_target is not None) and not args.labels:
+        parser.error("Alert quality targets require --labels")
+    if false_alert_target is not None and (not isfinite(false_alert_target) or false_alert_target < 0):
+        parser.error("--max-false-alerts-per-hour must be finite and nonnegative")
+    if any(target is not None and not 0 <= target <= 1 for target in quality_targets):
+        parser.error("Precision and recall targets must be between 0 and 1")
     try:
         labels = validate_labels(json.loads(args.labels.read_text(encoding="utf8"))) if args.labels else None
         zone = json.loads(args.zone.read_text(encoding="utf8")) if args.zone else None
         if args.zone:
             validate_zone(zone)
+        if args.person_image_size is not None:
+            validate_image_size(args.person_image_size, "Person model")
         if args.ppe_image_size is not None:
             validate_image_size(args.ppe_image_size)
         report = evaluate(args.video, args.camera, args.max_frames, warmup=args.warmup,
                           pixelated_preview=args.pixelated_preview, zone=zone,
-                          device=args.device, ppe_image_size=args.ppe_image_size)
+                          device=args.device, person_image_size=args.person_image_size,
+                          ppe_image_size=args.ppe_image_size)
         if labels is not None:
             labels = validate_labels(labels, report["frames"])
             events = report["events"]
@@ -176,10 +235,18 @@ def main():
                 labels = [label for label in labels if label["alert_type"] in scope]
             score = score_alerts(events, labels)
             report["evaluation"] = {**score, "metrics": event_metrics(score), "alert_types": args.alert_type}
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RuntimeError) as error:
         parser.error(str(error))
+    acceptance = acceptance_checks(
+        report, min_fps=args.min_fps, max_p95_ms=args.max_p95_ms,
+        min_precision=args.min_precision, min_recall=args.min_recall,
+        max_false_alerts_per_hour=false_alert_target,
+    )
+    if acceptance["checks"]:
+        report["acceptance"] = acceptance
     print(json.dumps(report, indent=2))
+    return 0 if acceptance["passed"] else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

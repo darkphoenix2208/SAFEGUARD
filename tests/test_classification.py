@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from evaluate_video import event_metrics, score_alerts, validate_labels
+from evaluate_video import acceptance_checks, event_metrics, score_alerts, validate_labels
 from modules.posture_classifier import PostureClassifier
 from modules.ppe_detector import associate_evidence
 
@@ -73,3 +73,40 @@ def test_ppe_without_annotations_still_runs_at_configured_size():
     events, result = detector.process_frame(frame, annotate=False)
     assert result is frame and not frame.any()
     assert events[0]["class"] == "no-hardhat"
+
+
+def test_acceptance_checks_fail_on_slow_processing_and_missing_label_coverage():
+    score = score_alerts(
+        [{"alert_type": "zone_intrusion", "frame_reference": 5}],
+        [{"alert_type": "zone_intrusion", "start_frame": 5, "end_frame": 7}],
+    )
+    report = {
+        "processing_fps": 3.2,
+        "frame_latency_p95_ms": 350,
+        "ppe_available": True,
+        "evaluation": {"metrics": event_metrics(score), "alert_types": ["zone_intrusion", "possible_fall"]},
+    }
+    result = acceptance_checks(report, min_fps=3, max_p95_ms=300, min_precision=1, min_recall=1)
+    assert not result["passed"]
+    assert result["checks"]["processing_fps"]["passed"]
+    assert not result["checks"]["frame_latency_p95_ms"]["passed"]
+    assert result["checks"]["zone_intrusion.precision"]["passed"]
+    assert result["checks"]["possible_fall.recall"]["measured"] is None
+    assert not result["checks"]["possible_fall.recall"]["passed"]
+
+    report["evaluation"]["alert_types"] = ["zone_intrusion"]
+    assert acceptance_checks(report, min_fps=3, max_p95_ms=400, min_recall=1)["passed"]
+    report["ppe_available"] = False
+    assert not acceptance_checks(report, min_fps=3)["passed"]
+
+
+def test_false_alert_rate_uses_clip_duration():
+    report = {
+        "frames": 1800, "source_fps": 30, "processing_fps": 4,
+        "frame_latency_p95_ms": 300, "ppe_available": True,
+        "evaluation": {"metrics": {"overall": {"unexpected": 1}}},
+    }
+    assert acceptance_checks(report, max_false_alerts_per_hour=60)["passed"]
+    result = acceptance_checks(report, max_false_alerts_per_hour=59)
+    assert result["checks"]["false_alerts_per_hour"]["measured"] == 60
+    assert not result["passed"]

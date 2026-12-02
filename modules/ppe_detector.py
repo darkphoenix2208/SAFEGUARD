@@ -11,9 +11,9 @@ VIOLATION_CLASSES = {
     "no hardhat", "no vest", "no_hardhat", "no_vest", "no_gloves", "no_goggles", "no_mask",
 }
 
-def validate_image_size(size):
+def validate_image_size(size, model="PPE"):
     if type(size) is not int or not 320 <= size <= 1280 or size % 32:
-        raise ValueError("PPE image size must be a multiple of 32 between 320 and 1280")
+        raise ValueError(f"{model} image size must be a multiple of 32 between 320 and 1280")
     return size
 
 

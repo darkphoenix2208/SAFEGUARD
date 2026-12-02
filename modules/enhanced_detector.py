@@ -21,7 +21,7 @@ from .zone_events import ZoneDwell
 from .zone_analyzer import IDRelinker, ZoneAnalyzer
 from .alert_system import AlertSystem
 from .email_notifications import EmailNotifications
-from .ppe_detector import PPEDetector, associate_evidence
+from .ppe_detector import PPEDetector, associate_evidence, validate_image_size
 from .risk_scorer import RiskScorer            # FIX #2 — wire RiskScorer
 from .config_loader import get_config          # FIX #3 — load config.yaml
 
@@ -30,7 +30,9 @@ logger = logging.getLogger(__name__)
 class Enhanced2A2SDetector:
     """Main enhanced surveillance system with accurate detection"""
     
-    def __init__(self, cap, camera_id: str = "cam_01", *, alert_path=None, enable_notifications=True, replay=False, device=None, ppe_image_size=None):
+    def __init__(self, cap, camera_id: str = "cam_01", *, alert_path=None,
+                 enable_notifications=True, replay=False, device=None,
+                 person_image_size=None, ppe_image_size=None):
         self.cap = cap
 
         # FIX #3 — load per-camera config instead of hardcoded constants
@@ -39,6 +41,11 @@ class Enhanced2A2SDetector:
         self.device = cfg.get('device', 'cpu') if device is None else device
         if self.device == 'cuda' and not torch.cuda.is_available():
             raise RuntimeError('CUDA was configured but is unavailable')
+
+        self.person_image_size = validate_image_size(
+            cfg.get("person_image_size", 640) if person_image_size is None else person_image_size,
+            "Person model",
+        )
 
         # Core components
         self.yolo_model = None
@@ -292,7 +299,7 @@ class Enhanced2A2SDetector:
             mosaic = cv2.resize(inference_frame, (80, 45), interpolation=cv2.INTER_AREA)
             frame = cv2.resize(mosaic, (self.frame_width, self.frame_height), interpolation=cv2.INTER_NEAREST)
         start = time.perf_counter()
-        results = self.yolo_model(inference_frame, verbose=False)[0]
+        results = self.yolo_model(inference_frame, imgsz=self.person_image_size, verbose=False)[0]
         person_time = time.perf_counter() - start
         detections = sv.Detections.from_ultralytics(results)
         confident = detections.confidence >= self.confidence_threshold
