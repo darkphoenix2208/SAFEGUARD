@@ -10,7 +10,7 @@ from math import ceil, isfinite
 
 import cv2
 
-from modules.ppe_detector import validate_image_size
+from modules.ppe_detector import validate_crop_limit, validate_image_size
 from modules.zone_settings import validate_zone
 
 
@@ -110,7 +110,7 @@ def acceptance_checks(report, *, min_fps=None, min_precision=None, min_recall=No
 
 
 def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zone=None,
-             device=None, person_image_size=None, ppe_image_size=None):
+             device=None, person_image_size=None, ppe_image_size=None, ppe_worker_crops=None):
     from modules.enhanced_detector import Enhanced2A2SDetector
 
     capture = cv2.VideoCapture(str(video))
@@ -122,6 +122,7 @@ def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zo
             detector = Enhanced2A2SDetector(
                 capture, camera, alert_path=log, enable_notifications=False, replay=True,
                 device=device, person_image_size=person_image_size, ppe_image_size=ppe_image_size,
+                ppe_worker_crops=ppe_worker_crops,
             )
             try:
                 detector.profile = []
@@ -157,6 +158,7 @@ def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zo
                     "ppe_checkpoint": detector.ppe_detector.model_path,
                     "person_image_size": detector.person_image_size,
                     "ppe_image_size": detector.ppe_detector.image_size,
+                    "ppe_worker_crops": detector.ppe_worker_crops,
                     "pixelated_preview": pixelated_preview,
                     "ppe_available": detector.ppe_detector.model_available, "zone": detector.zone_settings,
                     "source_fps": detector.fps,
@@ -192,6 +194,7 @@ def main():
     parser.add_argument("--min-recall", type=float, help="Require at least this recall for each scored alert type")
     parser.add_argument("--max-false-alerts-per-hour", type=float,
                         help="Fail above this unexpected-alert rate across the selected alert types")
+    parser.add_argument("--ppe-worker-crops", type=int, help="Extra enlarged worker views per frame (0 to 4)")
     parser.add_argument("--ppe-image-size", type=int, help="Override the PPE model input size for this run")
     parser.add_argument("--pixelated-preview", action="store_true")
     args = parser.parse_args()
@@ -230,10 +233,12 @@ def main():
             validate_image_size(args.person_image_size, "Person model")
         if args.ppe_image_size is not None:
             validate_image_size(args.ppe_image_size)
+        if args.ppe_worker_crops is not None:
+            validate_crop_limit(args.ppe_worker_crops)
         report = evaluate(args.video, args.camera, args.max_frames, warmup=args.warmup,
                           pixelated_preview=args.pixelated_preview, zone=zone,
                           device=args.device, person_image_size=args.person_image_size,
-                          ppe_image_size=args.ppe_image_size)
+                          ppe_image_size=args.ppe_image_size, ppe_worker_crops=args.ppe_worker_crops)
         if labels is not None:
             labels = validate_labels(labels, report["frames"])
             events = report["events"]

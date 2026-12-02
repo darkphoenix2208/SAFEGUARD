@@ -17,6 +17,12 @@ def validate_image_size(size, model="PPE"):
     return size
 
 
+def validate_crop_limit(limit):
+    if type(limit) is not int or not 0 <= limit <= 4:
+        raise ValueError("Worker crop limit must be an integer from 0 to 4")
+    return limit
+
+
 def associate_evidence(events, people):
     """Return the strongest evidence for each unambiguous person and class."""
     associated = {}
@@ -72,6 +78,25 @@ class PPEDetector:
             self.model_available = False
             self.model = None
             
+    def detect_worker_crops(self, frame, boxes):
+        """Enlarge workers before inference and map evidence back to frame coordinates."""
+        events = []
+        frame_height, frame_width = frame.shape[:2]
+        for x1, y1, x2, y2 in boxes:
+            width, height = x2 - x1, y2 - y1
+            if min(width, height) < 16:
+                continue
+            padding_x, padding_y = round(width * 0.12), round(height * 0.10)
+            left, top = max(0, x1 - padding_x), max(0, y1 - padding_y)
+            right, bottom = min(frame_width, x2 + padding_x), min(frame_height, y2 + padding_y)
+            if right <= left or bottom <= top:
+                continue
+            crop_events, _ = self.process_frame(frame[top:bottom, left:right], annotate=False, raise_on_error=True)
+            for event in crop_events:
+                a, b, c, d = event["bbox"]
+                events.append({**event, "bbox": [a + left, b + top, c + left, d + top], "view": "worker_crop"})
+        return events
+
     def process_frame(self, frame, *, annotate=True, raise_on_error=False):
         """
         Run PPE detection on frame.

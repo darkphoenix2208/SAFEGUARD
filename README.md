@@ -79,14 +79,20 @@ To deploy a validated profile, set `person_image_size` and `ppe_detection.image_
 
 For a CUDA comparison, install the CUDA-enabled PyTorch build for the target machine and pass `--device cuda`. This moves both YOLO models to the GPU. MediaPipe pose estimation and OpenCV preview processing still use the CPU. Compare throughput and per-stage latency on the same footage, then use `device: cuda` in the camera profile if the machine meets the deployment target.
 
+## Test enlarged worker views
+
+Run the same labeled clip with `--ppe-worker-crops 0` and `--ppe-worker-crops 1`. With crops enabled, the detector runs its full-frame pass and sends an enlarged view of up to the configured number of workers to the PPE and fall checkpoint. It associates the added detections with tracks in the original frame and applies the same confidence and confirmation rules. Alerts record `evidence_view` as `full_frame` or `worker_crop`.
+
+Set `ppe_detection.worker_crops` from 0 to 4 in a camera profile to try the setting live. The default is 0 because extra inference reduces processing capacity. With a limited budget, larger visible workers are selected first. Compare both accuracy and throughput before enabling it in a deployment.
+
 ## Local validation results
 
 | Check | Result |
 | --- | --- |
 | One-minute replay paced at 29.97 FPS through the live capture path | 44 frames processed (0.73 FPS), 1,755 overwritten source frames, 3.95 s p95 displayed-frame age. Tested on an Intel i5-1335U with 512/416 inputs and pixelated preview. |
-| Missing hard hat, bundled scaffolding footage | The 512/416 profile emitted no PPE alert. The 640/640 profile emitted a missing-vest alert but missed the missing hard hat. |
-| Visible hard hat and vest, bundled construction footage | No PPE alerts over the 45-frame sample using 512/416. |
-| Staged fall, UR Fall Detection sequence 01, camera 0 | The 512/416 profile missed the fall in the tested excerpt. |
+| Missing hard hat, bundled scaffolding footage | The 512/416 full-frame pass emitted no PPE alert. The 512/416 crop pass and the 640/640 full-frame pass emitted a missing-vest alert. All three configurations missed the hard hat. |
+| Visible hard hat and vest, bundled construction footage | No PPE alerts over the 45-frame sample with either 512/416 configuration. |
+| Staged falls, UR Fall Detection sequences 01 and 02, camera 0 | The 512/416 full-frame pass matched 1 of 2 events. With one worker crop per frame it matched both, with no extra fall alerts in the two excerpts. |
 
 These short checks expose specific failures. They do not establish site-wide accuracy. The staged fall example came from the [UR Fall Detection Dataset](https://fenix.ur.edu.pl/~mkepski/ds/uf.html), by Bogdan Kwolek and Michał Kępski, for local noncommercial evaluation.
 

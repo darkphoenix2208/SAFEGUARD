@@ -22,7 +22,7 @@ from .zone_events import ZoneDwell
 from .zone_analyzer import IDRelinker, ZoneAnalyzer
 from .alert_system import AlertSystem
 from .email_notifications import EmailNotifications
-from .ppe_detector import PPEDetector, associate_evidence, validate_image_size
+from .ppe_detector import PPEDetector, associate_evidence, validate_crop_limit, validate_image_size
 from .risk_scorer import RiskScorer            # FIX #2 — wire RiskScorer
 from .config_loader import get_config          # FIX #3 — load config.yaml
 
@@ -33,7 +33,7 @@ class Enhanced2A2SDetector:
     
     def __init__(self, cap, camera_id: str = "cam_01", *, alert_path=None,
                  enable_notifications=True, replay=False, device=None,
-                 person_image_size=None, ppe_image_size=None):
+                 person_image_size=None, ppe_image_size=None, ppe_worker_crops=None):
         self.cap = cap
 
         # FIX #3 — load per-camera config instead of hardcoded constants
@@ -56,6 +56,9 @@ class Enhanced2A2SDetector:
         clock = (lambda: self.frame_count / self.fps) if replay else time.monotonic
         self.alert_system = AlertSystem(log_file=alert_path or cfg["alert_logging"]["log_file"],
                                         camera_id=camera_id, clock=clock)
+        self.ppe_worker_crops = validate_crop_limit(
+            cfg["ppe_detection"].get("worker_crops", 0) if ppe_worker_crops is None else ppe_worker_crops
+        )
         self.ppe_detector = PPEDetector(             # FIX #2 — wire PPEDetector
             confidence_threshold=cfg['ppe_detection']['confidence_threshold'],
             model_path=cfg['ppe_detection']['model_path'],
@@ -319,6 +322,10 @@ class Enhanced2A2SDetector:
             inference_frame if self.pixelated_preview else frame,
             annotate=not self.pixelated_preview, raise_on_error=True,
         )
+        if self.ppe_worker_crops:
+            # Keep the extra inference budget bounded even in crowded scenes.
+            selected = sorted(person_boxes, key=lambda box: (box[2] - box[0]) * (box[3] - box[1]), reverse=True)
+            ppe_alerts.extend(self.ppe_detector.detect_worker_crops(inference_frame, selected[:self.ppe_worker_crops]))
         if not self.pixelated_preview:
             frame = ppe_frame
         ppe_time = time.perf_counter() - start
@@ -367,7 +374,7 @@ class Enhanced2A2SDetector:
                 self.alert_system.fire(event['type'], event['message'], person_id=person_id,
                                        scope=key, confidence=event['confidence'], consec_frames=count,
                                        frame_reference=self.frame_count,
-                                       extra={"detection_class": event["class"]})
+                                       extra={"detection_class": event["class"], "evidence_view": event.get("view", "full_frame")})
         self.ppe_frames = confirmations
 
         # 5. Draw tracking information with bounding boxes and IDs

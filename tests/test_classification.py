@@ -119,3 +119,22 @@ def test_ppe_label_does_not_match_an_alert_for_a_different_item():
     score = score_alerts([wrong, correct], validate_labels(labels))
     assert score["unexpected"] == [wrong]
     assert score["matched"][0]["detection_class"] == "no-hardhat"
+
+
+def test_worker_crop_restores_frame_coordinates_without_mutating_source():
+    import numpy as np
+    from modules.ppe_detector import PPEDetector
+
+    detector = PPEDetector.__new__(PPEDetector)
+
+    def inspect(crop, *, annotate, raise_on_error):
+        assert not annotate and raise_on_error
+        assert crop.shape == (60, 50, 3)
+        return [{"class": "no-hardhat", "bbox": (2, 3, 12, 14), "confidence": 0.8}], crop
+
+    detector.process_frame = inspect
+    frame = np.zeros((100, 120, 3), dtype=np.uint8)
+    events = detector.detect_worker_crops(frame, [(20, 25, 60, 75), (0, 0, 4, 6)])
+    assert events == [{"class": "no-hardhat", "bbox": [17, 23, 27, 34],
+                      "confidence": 0.8, "view": "worker_crop"}]
+    assert not frame.any()
