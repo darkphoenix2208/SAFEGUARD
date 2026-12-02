@@ -30,13 +30,13 @@ logger = logging.getLogger(__name__)
 class Enhanced2A2SDetector:
     """Main enhanced surveillance system with accurate detection"""
     
-    def __init__(self, cap, camera_id: str = "cam_01", *, alert_path=None, enable_notifications=True, replay=False):
+    def __init__(self, cap, camera_id: str = "cam_01", *, alert_path=None, enable_notifications=True, replay=False, device=None, ppe_image_size=None):
         self.cap = cap
 
         # FIX #3 — load per-camera config instead of hardcoded constants
         cfg = get_config(camera_id)
         self.camera_id = camera_id
-        self.device = cfg.get('device', 'cpu')
+        self.device = cfg.get('device', 'cpu') if device is None else device
         if self.device == 'cuda' and not torch.cuda.is_available():
             raise RuntimeError('CUDA was configured but is unavailable')
 
@@ -53,6 +53,7 @@ class Enhanced2A2SDetector:
             model_path=cfg['ppe_detection']['model_path'],
             alert_classes=cfg['ppe_detection']['alert_classes'],
             device=self.device,
+            image_size=cfg['ppe_detection'].get('image_size', 640) if ppe_image_size is None else ppe_image_size,
         )
         self.risk_scorer = RiskScorer(config=cfg)    # FIX #2 — wire RiskScorer
 
@@ -302,7 +303,9 @@ class Enhanced2A2SDetector:
         # Run both models before updating tracking and alert state.
         start = time.perf_counter()
         ppe_alerts, ppe_frame = self.ppe_detector.process_frame(
-            inference_frame.copy() if self.pixelated_preview else frame, raise_on_error=True)
+            inference_frame if self.pixelated_preview else frame,
+            annotate=not self.pixelated_preview, raise_on_error=True,
+        )
         if not self.pixelated_preview:
             frame = ppe_frame
         ppe_time = time.perf_counter() - start

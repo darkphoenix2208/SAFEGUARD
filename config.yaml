@@ -27,6 +27,7 @@ fall_detection:
   min_consec_frames: 5              # FP guard for fall alerts
 
 ppe_detection:
+  image_size: 640                  # test smaller sizes on labeled PPE/fall footage first
   model_path: "weights/ppe_yolov8.pt"
   confidence_threshold: 0.30        # lowered from 0.50 — model peaks at 0.30-0.45
   alert_classes:                    # class names that trigger a violation alert

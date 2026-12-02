@@ -61,6 +61,12 @@ Export the zone object from `GET /api/zone`. The labels file is a JSON array of 
 
 Validate with clips from the intended camera covering shifts, lighting, occlusion, and empty scenes. Review alert errors by type, measure sustained speed on the target hardware, and verify recovery after a physical disconnect. The bundled clip and controlled trajectories exercise the pipeline. Site accuracy and real-time capacity still need measurement. Operators should review alerts before acting on them.
 
+## Benchmark a faster profile
+
+Start with the default PPE size of 640. For the same clip and labels, rerun the evaluation with `--ppe-image-size 416 --pixelated-preview`. The pixelated preview bypasses face scanning while both YOLO models still read the original frame. A smaller PPE input can miss small or distant items. Compare PPE and possible-fall recall before setting `ppe_detection.image_size: 416` in the camera profile and `SAFEGUARD_PREVIEW=pixelated` in the service environment.
+
+For a CUDA comparison, install the CUDA-enabled PyTorch build for the target machine and pass `--device cuda`. This moves both YOLO models to the GPU. MediaPipe pose estimation and OpenCV preview processing still use the CPU. Compare throughput and per-stage latency on the same footage, then use `device: cuda` in the camera profile if the machine meets the deployment target.
+
 ## Storage and maintenance
 
 Zone replay keeps up to roughly five seconds before and three seconds after a trigger, subject to available frames. Evidence is capped at 100 incidents with a seven-day retention window. Deleting a replay leaves the separate JSONL alert record intact. The [system design notes](docs/SYSTEM_DESIGN.md) and [case study](docs/portfolio-case-study.md) provide project background and earlier evaluation results.

@@ -11,6 +11,12 @@ VIOLATION_CLASSES = {
     "no hardhat", "no vest", "no_hardhat", "no_vest", "no_gloves", "no_goggles", "no_mask",
 }
 
+def validate_image_size(size):
+    if type(size) is not int or not 320 <= size <= 1280 or size % 32:
+        raise ValueError("PPE image size must be a multiple of 32 between 320 and 1280")
+    return size
+
+
 def associate_evidence(events, people):
     """Return the strongest evidence for each unambiguous person and class."""
     associated = {}
@@ -44,8 +50,9 @@ class PPEDetector:
     Real YOLOv8 PPE detection using pretrained weights.
     Detects all configured violation classes (hard hat, vest, gloves, goggles, mask).
     """
-    def __init__(self, confidence_threshold=0.30, model_path=None, alert_classes=None, device=None):
+    def __init__(self, confidence_threshold=0.30, model_path=None, alert_classes=None, device=None, *, image_size=640):
         self.confidence_threshold = confidence_threshold
+        self.image_size = validate_image_size(image_size)
         self.violation_classes = {name.lower() for name in alert_classes} if alert_classes else VIOLATION_CLASSES
         self.model_path = model_path or os.path.join('weights', 'ppe_yolov8.pt')
         try:
@@ -65,7 +72,7 @@ class PPEDetector:
             self.model_available = False
             self.model = None
             
-    def process_frame(self, frame, *, raise_on_error=False):
+    def process_frame(self, frame, *, annotate=True, raise_on_error=False):
         """
         Run PPE detection on frame.
         Returns (alerts list, annotated frame).
@@ -75,7 +82,7 @@ class PPEDetector:
             return alerts, frame
             
         try:
-            results = self.model(frame, verbose=False)[0]
+            results = self.model(frame, imgsz=self.image_size, verbose=False)[0]
             for box in results.boxes:
                 conf = float(box.conf[0])
                 if conf < self.confidence_threshold:
@@ -98,10 +105,11 @@ class PPEDetector:
                         'bbox': [float(x1), float(y1), float(x2), float(y2)],
                         'confidence': conf
                     })
-                    cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 0, 255), 2)
-                    cv2.putText(frame, f"{cls_name.upper()} ({conf:.2f})", (x1, y1 - 10),
-                              cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
-                else:
+                    if annotate:
+                        cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 0, 255), 2)
+                        cv2.putText(frame, f"{cls_name.upper()} ({conf:.2f})", (x1, y1 - 10),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
+                elif annotate:
                     # Compliant equipment — draw green box
                     cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
                     cv2.putText(frame, cls_name.upper(), (x1, y1 - 10),

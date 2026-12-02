@@ -10,6 +10,7 @@ from math import ceil
 
 import cv2
 
+from modules.ppe_detector import validate_image_size
 from modules.zone_settings import validate_zone
 
 
@@ -66,7 +67,7 @@ def event_metrics(score):
     }
 
 
-def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zone=None):
+def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zone=None, device=None, ppe_image_size=None):
     from modules.enhanced_detector import Enhanced2A2SDetector
 
     capture = cv2.VideoCapture(str(video))
@@ -75,7 +76,10 @@ def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zo
             raise OSError(f"Could not open {video}")
         with TemporaryDirectory() as directory:
             log = Path(directory) / "alerts.jsonl"
-            detector = Enhanced2A2SDetector(capture, camera, alert_path=log, enable_notifications=False, replay=True)
+            detector = Enhanced2A2SDetector(
+                capture, camera, alert_path=log, enable_notifications=False, replay=True,
+                device=device, ppe_image_size=ppe_image_size,
+            )
             try:
                 detector.profile = []
                 detector.pixelated_preview = pixelated_preview
@@ -108,6 +112,8 @@ def evaluate(video, camera, max_frames, *, warmup=0, pixelated_preview=False, zo
                     "video": str(video), "camera": camera, "frames": detector.frame_count,
                     "device": detector.device, "person_checkpoint": detector.model_version,
                     "ppe_checkpoint": detector.ppe_detector.model_path,
+                    "ppe_image_size": detector.ppe_detector.image_size,
+                    "pixelated_preview": pixelated_preview,
                     "ppe_available": detector.ppe_detector.model_available, "zone": detector.zone_settings,
                     "source_fps": detector.fps, "processing_fps": round(len(measured) / sum(measured), 2),
                     "people_observations": detector.stats["total_detections"],
@@ -132,6 +138,8 @@ def main():
     parser.add_argument("--warmup", type=int, default=0)
     parser.add_argument("--cpu-threads", type=int)
     parser.add_argument("--opencv-threads", type=int)
+    parser.add_argument("--device", choices=("cpu", "cuda"), help="Override the camera profile's compute device")
+    parser.add_argument("--ppe-image-size", type=int, help="Override the PPE model input size for this run")
     parser.add_argument("--pixelated-preview", action="store_true")
     args = parser.parse_args()
     if args.warmup < 0 or (args.cpu_threads is not None and args.cpu_threads < 1):
@@ -154,8 +162,11 @@ def main():
         zone = json.loads(args.zone.read_text(encoding="utf8")) if args.zone else None
         if args.zone:
             validate_zone(zone)
+        if args.ppe_image_size is not None:
+            validate_image_size(args.ppe_image_size)
         report = evaluate(args.video, args.camera, args.max_frames, warmup=args.warmup,
-                          pixelated_preview=args.pixelated_preview, zone=zone)
+                          pixelated_preview=args.pixelated_preview, zone=zone,
+                          device=args.device, ppe_image_size=args.ppe_image_size)
         if labels is not None:
             labels = validate_labels(labels, report["frames"])
             events = report["events"]

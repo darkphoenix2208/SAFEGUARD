@@ -42,3 +42,34 @@ def test_event_metrics_count_duplicates_and_validate_label_bounds():
     assert event_metrics(score_alerts([], []))["overall"]["recall"] is None
     with pytest.raises(ValueError, match="beyond"):
         validate_labels(labels, 10)
+
+
+@pytest.mark.parametrize("size", [0, 319, 400, 1312, True, "416"])
+def test_ppe_rejects_invalid_inference_sizes(size):
+    from modules.ppe_detector import validate_image_size
+
+    with pytest.raises(ValueError, match="PPE image size"):
+        validate_image_size(size)
+
+
+def test_ppe_without_annotations_still_runs_at_configured_size():
+    import numpy as np
+    from modules.ppe_detector import PPEDetector
+
+    class Model:
+        names = {0: "NO-Hardhat"}
+
+        def __call__(self, frame, *, imgsz, verbose):
+            assert imgsz == 416
+            return [SimpleNamespace(boxes=[SimpleNamespace(conf=[0.8], cls=[0], xyxy=[[2, 20, 30, 30]])])]
+
+    detector = PPEDetector.__new__(PPEDetector)
+    detector.model_available = True
+    detector.model = Model()
+    detector.image_size = 416
+    detector.violation_classes = {"no-hardhat"}
+    detector.confidence_threshold = 0.3
+    frame = np.zeros((40, 40, 3), dtype=np.uint8)
+    events, result = detector.process_frame(frame, annotate=False)
+    assert result is frame and not frame.any()
+    assert events[0]["class"] == "no-hardhat"
