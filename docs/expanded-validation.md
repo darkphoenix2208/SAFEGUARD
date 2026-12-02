@@ -51,3 +51,9 @@ Both checkpoints were replayed over the same 200 images above at confidence 0.30
 BuildVision improved box-level precision from 11.3% to 74.3% and recall from 6.6% to 34.4% on this sample. Its image-level sensitivity was lower. The tiling experiment added only six matches alongside 63 additional unmatched predictions, so it was excluded from the shipped detector. To compare the checkpoint with your own recordings, pass the verified local ONNX file to `--hardhat-model` or configure `ppe_detection.hardhat_model_path`.
 
 With worker association enabled on the same 200 images, BuildVision flagged 67 of 100 positive images and 4 of 100 helmet-only images, compared with 81 and 11 for the original model. On the existing scaffolding regression clip, both checkpoints alerted at frame 4. BuildVision missed the dusty crowd excerpt where the original model alerted at source frame 49. The original checkpoint remains the recommended starting point for those specific conditions. Compare both on the intended camera before changing its profile.
+
+## Optional two-checkpoint hard-hat profile
+
+BuildVision can serve as the primary checkpoint and the original hard-hat model as the fallback. The fallback supplies evidence only for a visible worker without a primary missing-hard-hat detection. Both use the camera's configured confidence threshold and the same alert confirmation window.
+
+The combined profile retained the scaffolding alert at frame 4 and both dusty-window alerts at source frames 49 and 241. The second checkpoint adds CPU inference cost, so the mode is opt-in.

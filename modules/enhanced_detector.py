@@ -25,7 +25,8 @@ from .email_notifications import EmailNotifications
 from .hardhat_detector import HardhatDetector
 from .person_detection import detect_people_in_tiles
 from .ppe_detector import (
-    PPEDetector, associate_evidence, confirm_hardhat_evidence, validate_crop_limit, validate_image_size,
+    PPEDetector, add_hardhat_fallback, associate_evidence, confirm_hardhat_evidence,
+    validate_crop_limit, validate_image_size,
 )
 from .risk_scorer import RiskScorer            # FIX #2 — wire RiskScorer
 from .config_loader import get_config          # FIX #3 — load config.yaml
@@ -38,7 +39,7 @@ class Enhanced2A2SDetector:
     def __init__(self, cap, camera_id: str = "cam_01", *, alert_path=None,
                  enable_notifications=True, replay=False, device=None,
                  person_image_size=None, ppe_image_size=None, ppe_worker_crops=None,
-                 hardhat_model=None, person_tile_fallback=None, fall_only_crops=None):
+                 hardhat_model=None, person_tile_fallback=None, fall_only_crops=None, hardhat_fallback=None):
         self.cap = cap
 
         # FIX #3 — load per-camera config instead of hardcoded constants
@@ -84,6 +85,13 @@ class Enhanced2A2SDetector:
         )
         hardhat_path = cfg["ppe_detection"].get("hardhat_model_path") if hardhat_model is None else hardhat_model
         self.hardhat_detector = HardhatDetector(hardhat_path, self.ppe_detector.confidence_threshold) if hardhat_path else None
+        fallback_path = cfg["ppe_detection"].get("hardhat_fallback_path") if hardhat_fallback is None else hardhat_fallback
+        if fallback_path and (not hardhat_path or Path(fallback_path).resolve() == Path(hardhat_path).resolve()):
+            raise ValueError("Hard-hat fallback needs a different ONNX file from the primary hard-hat model")
+        self.hardhat_fallback = (
+            HardhatDetector(fallback_path, self.ppe_detector.confidence_threshold)
+            if fallback_path else None
+        )
         self.risk_scorer = RiskScorer(config=cfg)    # FIX #2 — wire RiskScorer
 
         # FIX #11 — dedicated lock so stats reads/writes are thread-safe
@@ -397,6 +405,8 @@ class Enhanced2A2SDetector:
         pose_time = 0.0
         confirmations = {}
         evidence = associate_evidence(ppe_alerts, objects_info)
+        if self.hardhat_fallback is not None:
+            add_hardhat_fallback(evidence, objects_info, inference_frame, self.hardhat_fallback)
         if self.hardhat_detector is not None:
             hardhats = {key for key in evidence if key[1] == "no-hardhat"}
             self.hardhat_observations = confirm_hardhat_evidence(

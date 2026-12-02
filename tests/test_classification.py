@@ -220,3 +220,44 @@ def test_fall_only_crops_filter_ppe_and_keep_fall_evidence():
     assert detector.detect_worker_crops(frame, boxes, fall_only=True) == [
         {"type": "possible_fall", "bbox": [10, 10, 20, 20], "view": "worker_crop"},
     ]
+
+
+def test_hardhat_fallback_skips_when_no_worker_needs_evidence():
+    from modules.ppe_detector import add_hardhat_fallback
+
+    class UnusedModel:
+        def detect(self, frame):
+            pytest.fail("No extra inference needed")
+
+    add_hardhat_fallback({}, {}, None, UnusedModel())
+    existing = {("1", "no-hardhat"): {"confidence": 0.4}}
+    add_hardhat_fallback(existing, {"1": {"bbox": [0, 0, 45, 110]}}, None, UnusedModel())
+    assert existing == {("1", "no-hardhat"): {"confidence": 0.4}}
+
+
+def test_hardhat_fallback_only_fills_unambiguous_uncovered_tracks():
+    from modules.ppe_detector import add_hardhat_fallback
+
+    def detection(bbox, confidence):
+        return {"class": "no-hardhat", "bbox": bbox, "confidence": confidence}
+
+    strongest = detection([76, 8, 91, 23], 0.75)
+
+    class Fallback:
+        def detect(self, frame):
+            return [
+                detection([8, 8, 23, 23], 0.99),   # already covered
+                detection([49, 8, 53, 23], 0.98),  # overlaps both people
+                detection([76, 8, 91, 23], 0.60),  # duplicate
+                strongest,
+                detection([110, 8, 125, 23], 0.9),  # no person
+            ]
+
+    people = {"1": {"bbox": [0, 0, 60, 100]}, "2": {"bbox": [45, 0, 100, 100]}}
+    existing = {("1", "no-hardhat"): {"confidence": 0.4}}
+    add_hardhat_fallback(existing, people, None, Fallback())
+    assert existing == {
+        ("1", "no-hardhat"): {"confidence": 0.4},
+        ("2", "no-hardhat"): {**strongest, "view": "hardhat_fallback"},
+    }
+    assert "view" not in strongest

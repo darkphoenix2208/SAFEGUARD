@@ -51,6 +51,18 @@ def associate_evidence(events, people):
     return associated
 
 
+def add_hardhat_fallback(evidence, people, frame, fallback):
+    """Use fallback evidence for visible tracks without a missing-hard-hat detection."""
+    missing_tracks = {track for track in people if (track, "no-hardhat") not in evidence}
+    if not missing_tracks:
+        return
+
+    # Associate against all workers so an overlapping worker cannot inherit another alert.
+    for key, event in associate_evidence(fallback.detect(frame), people).items():
+        if key[0] in missing_tracks:
+            evidence[key] = {**event, "view": "hardhat_fallback"}
+
+
 def confirm_hardhat_evidence(history, frame_number, observed_keys, required):
     """Keep one missed frame within a window of explicit bare-head observations."""
     cutoff = frame_number - required

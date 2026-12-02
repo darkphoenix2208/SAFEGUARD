@@ -117,6 +117,8 @@ Install the optional dependency with `python -m pip install onnxruntime==1.32.0`
 
 The local comparison used `best.onnx` from the [pinned construction PPE model release](https://huggingface.co/mancalazure/construction-ppe-safety/blob/70cc801710f246765f70ada7248d9560ec749bb2/best.onnx). Its SHA-256 is `1d5f3cf69883e89ba6e2b3836a0b21623044e9a682f1f00dfbacac97b99baf94`. The model card and the ONNX metadata list different licenses. Check the applicable terms with the publisher before commercial deployment. Safeguard ships the adapter code.
 
+To try both checkpoints on the same camera, set `ppe_detection.hardhat_fallback_path` to a second ONNX file. In the evaluator, pass `--hardhat-model primary.onnx --hardhat-fallback backup.onnx`. The second model runs when at least one visible track lacks a missing-hard-hat detection. Its detections must match a single worker, and each worker still contributes at most one observation per frame. Both checkpoints use the configured PPE confidence threshold. Alerts supported by the second model at confirmation record `evidence_view: hardhat_fallback`. Compare alert quality and throughput on representative footage before enabling two checkpoints on a camera.
+
 ## Local validation results
 
 See the [expanded validation](docs/expanded-validation.md) for the 200-image hard-hat benchmark, the comparison of two ONNX checkpoints, and the additional online video tests.
