@@ -1,17 +1,20 @@
 import cv2
-import mediapipe as mp
-from mediapipe.tasks import python
-from mediapipe.tasks.python import vision
+from math import atan2, degrees, hypot, isfinite
 import logging
 import os
 
 logger = logging.getLogger(__name__)
 
 class PostureClassifier:
-    """Accurate posture classification using MediaPipe Tasks API"""
+    """Estimate posture from visible, aspect-corrected MediaPipe landmarks."""
     
     def __init__(self):
         try:
+            import mediapipe as mp
+            from mediapipe.tasks import python
+            from mediapipe.tasks.python import vision
+
+            self.mp = mp
             # Ensure model path is correct relative to the project root
             model_path = os.path.join('weights', 'pose_landmarker_lite.task')
             if not os.path.exists(model_path):
@@ -51,12 +54,12 @@ class PostureClassifier:
                 return "Unknown", None
                 
             rgb_roi = cv2.cvtColor(roi, cv2.COLOR_BGR2RGB)
-            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_roi)
+            mp_image = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=rgb_roi)
             detection_result = self.detector.detect(mp_image)
             
             if detection_result.pose_landmarks and len(detection_result.pose_landmarks) > 0:
                 landmarks = detection_result.pose_landmarks[0]
-                posture = self.analyze_pose_landmarks(landmarks)
+                posture = self.analyze_pose_landmarks(landmarks, roi.shape[1] / roi.shape[0])
                 return posture, landmarks
             else:
                 return "Unknown", None
@@ -65,41 +68,46 @@ class PostureClassifier:
             logger.error(f"Error in posture classification: {e}")
             return "Unknown", None
     
-    def analyze_pose_landmarks(self, landmarks):
-        """Analyze pose landmarks with improved accuracy"""
-        try:
-            # Key landmarks indexing in MediaPipe Pose
-            # 11: left_shoulder, 12: right_shoulder, 23: left_hip, 24: right_hip
-            # 25: left_knee, 26: right_knee, 27: left_ankle, 28: right_ankle
-            
-            left_shoulder = landmarks[11]
-            right_shoulder = landmarks[12]
-            left_hip = landmarks[23]
-            right_hip = landmarks[24]
-            left_knee = landmarks[25]
-            right_knee = landmarks[26]
-            left_ankle = landmarks[27]
-            right_ankle = landmarks[28]
-            
-            # Calculate key points
-            shoulder_center_y = (left_shoulder.y + right_shoulder.y) / 2
-            hip_center_y = (left_hip.y + right_hip.y) / 2
-            knee_center_y = (left_knee.y + right_knee.y) / 2
-            ankle_center_y = (left_ankle.y + right_ankle.y) / 2
-            
-            # Calculate torso angle
-            torso_vertical = abs(shoulder_center_y - hip_center_y)
-            
-            # More accurate posture classification
-            if torso_vertical < 0.15:  # Very horizontal torso
-                return "Lying"
-            elif knee_center_y > hip_center_y + 0.15 and ankle_center_y > knee_center_y:  # Knees bent, ankles below knees
-                return "Sitting"
-            elif ankle_center_y > knee_center_y and knee_center_y > hip_center_y:  # Standing position
-                return "Standing"
-            else:
-                return "Unknown"
-            
-        except Exception as e:
-            logger.error(f"Error analyzing pose landmarks: {e}")
+    @staticmethod
+    def analyze_pose_landmarks(landmarks, aspect_ratio=1.0):
+        if len(landmarks) < 29:
             return "Unknown"
+
+        def point(index):
+            landmark = landmarks[index]
+            if (landmark.visibility is None or landmark.visibility < 0.6
+                    or not 0 <= landmark.x <= 1 or not 0 <= landmark.y <= 1):
+                return None
+            return landmark.x * aspect_ratio, landmark.y
+
+        def joint_angle(hip, knee, ankle):
+            upper = (hip[0] - knee[0], hip[1] - knee[1])
+            lower = (ankle[0] - knee[0], ankle[1] - knee[1])
+            if min(hypot(*upper), hypot(*lower)) < 0.025:
+                return None
+            dot = upper[0] * lower[0] + upper[1] * lower[1]
+            cross = upper[0] * lower[1] - upper[1] * lower[0]
+            return degrees(atan2(abs(cross), dot))
+
+        if not isfinite(aspect_ratio) or aspect_ratio <= 0:
+            return "Unknown"
+        votes = set()
+        for side in (0, 1):
+            shoulder, hip, knee, ankle = (point(index + side) for index in (11, 23, 25, 27))
+            if None in (shoulder, hip, knee, ankle):
+                continue
+            dx, dy = hip[0] - shoulder[0], hip[1] - shoulder[1]
+            if hypot(dx, dy) < 0.08:
+                continue
+            angle = joint_angle(hip, knee, ankle)
+            if angle is None:
+                continue
+            torso_from_horizontal = degrees(atan2(abs(dy), abs(dx)))
+            if torso_from_horizontal <= 25 and abs(ankle[1] - shoulder[1]) <= 0.2:
+                votes.add("Lying")
+            elif torso_from_horizontal >= 55 and shoulder[1] < hip[1]:
+                if angle >= 155 and hip[1] < knee[1] < ankle[1]:
+                    votes.add("Standing")
+                elif 65 <= angle <= 125 and abs(knee[1] - hip[1]) <= 0.12 and ankle[1] > knee[1]:
+                    votes.add("Sitting")
+        return next(iter(votes)) if len(votes) == 1 else "Unknown"

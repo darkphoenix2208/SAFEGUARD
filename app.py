@@ -49,14 +49,14 @@ def _cleanup_handler(*args):
 atexit.register(_cleanup_handler)
 camera_lock = threading.RLock()
 
-def initialize_camera():
+def initialize_camera(*, require_ppe=False):
     with camera_lock:
         if camera_initialized and detector:
             detector.start_detection()
         else:
-            _open_camera()
+            _open_camera(require_ppe=require_ppe)
 
-def _open_camera():
+def _open_camera(*, require_ppe=False):
     """Initialize camera and enhanced detector"""
     global cap, detector, camera_initialized
     
@@ -65,19 +65,28 @@ def _open_camera():
     source = VideoSource(os.getenv("SAFEGUARD_SOURCE", "test1.mp4"))
     if not source.recorded:
         source = LatestVideoSource(os.getenv("SAFEGUARD_SOURCE", "test1.mp4"))
+    worker = None
     try:
         if source.recorded and not source.open():
             raise OSError("Could not open recorded source")
         from modules.enhanced_detector import Enhanced2A2SDetector
         worker = Enhanced2A2SDetector(source, camera_id=os.getenv("SAFEGUARD_CAMERA_ID", "cam_01"),
                                      alert_path=zone_path().with_name("alerts.jsonl") if os.getenv("SAFEGUARD_DATA_DIR") else None)
+        if require_ppe and not worker.ppe_detector.model_available:
+            raise RuntimeError("Production startup requires the configured PPE checkpoint and class names")
         worker.pixelated_preview = os.getenv("SAFEGUARD_PREVIEW") == "pixelated"
         worker.set_zone(load_zone(zone_path(), worker.camera_id))
         worker.incidents = incident_store()
         worker.start_detection()
     except Exception:
-        source.release()
         logger.exception("Could not initialize the camera worker")
+        if worker is None:
+            source.release()
+        else:
+            try:
+                worker.cleanup()
+            except Exception:
+                logger.exception("Could not clean up the failed camera worker")
         return
     cap, detector, camera_initialized = source, worker, True
 
@@ -1017,6 +1026,7 @@ def index():
         
         const statusLabels = {
             healthy: 'Live feed', starting: 'Starting camera', reconnecting: 'Reconnecting',
+            processing_error: 'Detection processing error',
             stale: 'Waiting for a fresh frame', stopped: 'Camera stopped', offline: 'Dashboard disconnected'
         };
 
@@ -1174,6 +1184,8 @@ def health_check():
         state = "reconnecting" if getattr(detector, "reconnecting", False) else "starting"
         if not getattr(detector, "reconnecting", False) and age is not None:
             state = "healthy" if age < 10 else "stale"
+    if getattr(detector, "processing_failed", False) and state in ("starting", "stopped"):
+        state = "processing_error"
     return jsonify({"status": state, "detector_running": running, "camera_initialized": camera_initialized,
                     "frame_age_sec": age, "dropped_frames": getattr(detector.cap, "dropped_frames", 0) if hasattr(detector, "cap") else 0, "timestamp": datetime.now().isoformat()}), (503 if request.path == "/readyz" and state != "healthy" else 200), {"Cache-Control": "no-store"}
 
@@ -1490,7 +1502,7 @@ def main():
     signal.signal(signal.SIGTERM, terminate)
     try:
         if args.production:
-            initialize_camera()
+            initialize_camera(require_ppe=True)
             if not camera_initialized:
                 raise SystemExit("Camera initialization failed")
 

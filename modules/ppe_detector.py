@@ -1,7 +1,6 @@
 import cv2
 import os
 import logging
-from ultralytics import YOLO
 
 logger = logging.getLogger(__name__)
 
@@ -12,24 +11,61 @@ VIOLATION_CLASSES = {
     "no hardhat", "no vest", "no_hardhat", "no_vest", "no_gloves", "no_goggles", "no_mask",
 }
 
+def associate_evidence(events, people):
+    """Return the strongest evidence for each unambiguous person and class."""
+    associated = {}
+    for event in events:
+        x1, y1, x2, y2 = event["bbox"]
+        area = (x2 - x1) * (y2 - y1)
+        if x2 <= x1 or y2 <= y1:
+            continue
+
+        overlaps = []
+        for track, person in people.items():
+            left, top, right, bottom = person["bbox"]
+            width = max(0, min(x2, right) - max(x1, left))
+            height = max(0, min(y2, bottom) - max(y1, top))
+            if width and height:
+                overlaps.append((width * height / area, track))
+        if not overlaps:
+            continue
+        overlaps.sort(key=lambda match: match[0], reverse=True)
+        coverage, track = overlaps[0]
+        if coverage < 0.5 or (len(overlaps) > 1 and coverage - overlaps[1][0] < 0.15):
+            continue
+        key = (track, event["class"])
+        if key not in associated or event["confidence"] > associated[key]["confidence"]:
+            associated[key] = event
+    return associated
+
+
 class PPEDetector:
     """
     Real YOLOv8 PPE detection using pretrained weights.
     Detects all configured violation classes (hard hat, vest, gloves, goggles, mask).
     """
-    def __init__(self, confidence_threshold=0.30, model_path=None, alert_classes=None):
+    def __init__(self, confidence_threshold=0.30, model_path=None, alert_classes=None, device=None):
         self.confidence_threshold = confidence_threshold
         self.violation_classes = {name.lower() for name in alert_classes} if alert_classes else VIOLATION_CLASSES
         self.model_path = model_path or os.path.join('weights', 'ppe_yolov8.pt')
         try:
+            from ultralytics import YOLO
+
             self.model = YOLO(self.model_path)
+            if device is not None:
+                self.model.to(device)
+            model_names = self.model.names
+            names = {name.lower() for name in (model_names.values() if isinstance(model_names, dict) else model_names)}
+            missing = self.violation_classes - names if alert_classes else set()
+            if missing:
+                raise ValueError(f"Configured PPE classes absent from checkpoint: {', '.join(sorted(missing))}")
             self.model_available = True
         except Exception as e:
             logger.error(f"Failed to load PPE model from {self.model_path}: {e}")
             self.model_available = False
             self.model = None
             
-    def process_frame(self, frame):
+    def process_frame(self, frame, *, raise_on_error=False):
         """
         Run PPE detection on frame.
         Returns (alerts list, annotated frame).
@@ -72,7 +108,9 @@ class PPEDetector:
                               cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
                       
         except Exception as e:
-            logger.error(f"Error in PPE detection: {e}")
+            if raise_on_error:
+                raise RuntimeError("PPE inference failed") from e
+            logger.exception("PPE inference failed")
             
         return alerts, frame
 

@@ -148,6 +148,12 @@ def test_monitoring_readiness_tracks_frame_freshness(client, monkeypatch):
     assert client.get("/readyz").status_code == 503
     camera.reconnecting = True
     assert client.get("/readyz").json["status"] == "reconnecting"
+    camera.reconnecting = False
+    camera.last_frame_at = None
+    camera.processing_failed = True
+    failed = client.get("/readyz")
+    assert failed.status_code == 503
+    assert failed.json["status"] == "processing_error"
 
 
 def test_stream_admission_releases_capacity_on_disconnect(client, monkeypatch):

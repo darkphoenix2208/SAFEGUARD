@@ -21,7 +21,7 @@ from .zone_events import ZoneDwell
 from .zone_analyzer import IDRelinker, ZoneAnalyzer
 from .alert_system import AlertSystem
 from .email_notifications import EmailNotifications
-from .ppe_detector import PPEDetector          # FIX #2 — wire PPE
+from .ppe_detector import PPEDetector, associate_evidence
 from .risk_scorer import RiskScorer            # FIX #2 — wire RiskScorer
 from .config_loader import get_config          # FIX #3 — load config.yaml
 
@@ -36,6 +36,9 @@ class Enhanced2A2SDetector:
         # FIX #3 — load per-camera config instead of hardcoded constants
         cfg = get_config(camera_id)
         self.camera_id = camera_id
+        self.device = cfg.get('device', 'cpu')
+        if self.device == 'cuda' and not torch.cuda.is_available():
+            raise RuntimeError('CUDA was configured but is unavailable')
 
         # Core components
         self.yolo_model = None
@@ -49,6 +52,7 @@ class Enhanced2A2SDetector:
             confidence_threshold=cfg['ppe_detection']['confidence_threshold'],
             model_path=cfg['ppe_detection']['model_path'],
             alert_classes=cfg['ppe_detection']['alert_classes'],
+            device=self.device,
         )
         self.risk_scorer = RiskScorer(config=cfg)    # FIX #2 — wire RiskScorer
 
@@ -60,6 +64,7 @@ class Enhanced2A2SDetector:
         self.running = False
         self._stop = threading.Event()
         self.reconnecting = False
+        self.processing_failed = False
         self.detection_thread = None
         self._frame_lock = threading.Lock()
         
@@ -148,9 +153,7 @@ class Enhanced2A2SDetector:
             cfg = get_config(self.camera_id)
             model_path = cfg.get('model_path', 'yolov8s.pt' if os.path.exists('yolov8s.pt') else 'yolov8n.pt')
             self.yolo_model = YOLO(model_path)
-            device = cfg.get('device', 'cuda' if torch.cuda.is_available() else 'cpu')
-            if device == 'cuda' and torch.cuda.is_available():
-                self.yolo_model.to('cuda')
+            self.yolo_model.to(self.device)
             logger.info(f"YOLO model loaded successfully ({model_path})")
         except Exception as e:
             raise RuntimeError("Unable to load person detection model") from e
@@ -162,6 +165,7 @@ class Enhanced2A2SDetector:
                 raise RuntimeError("Camera worker is still stopping")
             self._stop.clear()
             self.reconnecting = False
+            self.processing_failed = False
             self.last_frame_at = None
             self.export_jpeg = None
             if hasattr(self.cap, "start"):
@@ -252,28 +256,27 @@ class Enhanced2A2SDetector:
                     self.export_jpeg = jpeg.tobytes()
                     self.last_frame_at = observed_at if observed_at is not None else time.monotonic()
                     self.reconnecting = False
+                    self.processing_failed = False
                 
                 # FIX #8 — removed time.sleep(0.033) from detection loop.
                 # YOLO inference naturally throttles speed; sleeping here AND in
                 # generate_frames() was doubling latency to ~60 ms per frame.
                 
-            except Exception as e:
-                logger.error(f"Error in detection loop: {e}")
+            except Exception:
+                logger.exception("Detection pipeline failed to process a frame")
+                with self._frame_lock:
+                    self.processing_failed = True
+                    self.last_frame_at = None
+                    self.export_jpeg = None
+                    self.export_frame = None
+                self.ppe_frames.clear()
                 consecutive_errors += 1
                 if consecutive_errors >= 10:
-                    self._reset_observations()
                     self.running = False
+                    self._reset_observations()
                     if hasattr(self.cap, "stop"):
                         self.cap.stop()
                     break
-                # Create error frame
-                error_frame = np.zeros((self.frame_height, self.frame_width, 3), dtype=np.uint8)
-                cv2.putText(error_frame, f"Detection Error: {str(e)[:50]}", 
-                          (50, self.frame_height//2), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 2)
-                with self._frame_lock:
-                    self.last_frame_at = None
-                    self.export_jpeg = None
-                    self.export_frame = error_frame
                 self._stop.wait(1)
     
     def process_frame(self, frame, video_time=None):
@@ -296,6 +299,13 @@ class Enhanced2A2SDetector:
         person_boxes = detections.xyxy[people].astype(int).tolist()
         machine_mask = np.isin(detections.class_id, self.machine_classes) & confident
         machines = [((x1 + x2) / 2, y2) for x1, _, x2, y2 in detections.xyxy[machine_mask]]
+        # Run both models before updating tracking and alert state.
+        start = time.perf_counter()
+        ppe_alerts, ppe_frame = self.ppe_detector.process_frame(
+            inference_frame.copy() if self.pixelated_preview else frame, raise_on_error=True)
+        if not self.pixelated_preview:
+            frame = ppe_frame
+        ppe_time = time.perf_counter() - start
         with self._stats_lock:
             self.stats['total_detections'] += len(person_boxes)
 
@@ -330,27 +340,10 @@ class Enhanced2A2SDetector:
         with self._stats_lock:                           # FIX #11 — thread-safe write
             self.stats['current_people_count'] = len(objects_info)
         
-        # 4. PPE detection — FIX #2 (now runs every frame)
-        start = time.perf_counter()
-        ppe_alerts, ppe_frame = self.ppe_detector.process_frame(
-            inference_frame.copy() if self.pixelated_preview else frame)
-        if not self.pixelated_preview:
-            frame = ppe_frame
-        ppe_time = time.perf_counter() - start
         pose_time = 0.0
         confirmations = {}
-        for event in ppe_alerts:
-            x1, y1, x2, y2 = event['bbox']
-            cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
-            candidates = []
-            for track_id, track in objects_info.items():
-                left, top, right, bottom = track['bbox']
-                if left <= cx <= right and top <= cy <= bottom:
-                    candidates.append(((right-left)*(bottom-top), track_id))
-            if not candidates:
-                continue
-            person_id = min(candidates)[1]
-            key = (person_id, event['class'])
+        for key, event in associate_evidence(ppe_alerts, objects_info).items():
+            person_id, _ = key
             count = self.ppe_frames.get(key, 0) + 1
             confirmations[key] = count
             threshold = self.fall_threshold if event['type'] == 'possible_fall' else self.ppe_threshold
