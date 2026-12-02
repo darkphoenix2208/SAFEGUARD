@@ -7,7 +7,12 @@ import numpy as np
 
 
 class HardhatDetector:
-    def __init__(self, model_path, confidence_threshold):
+    def __init__(self, model_path, confidence_threshold, *, tile_confidence=None):
+        if tile_confidence is not None and (
+            type(tile_confidence) not in (int, float) or not confidence_threshold <= tile_confidence <= 1
+        ):
+            raise ValueError("hardhat_tile_confidence must be between the PPE threshold and 1")
+        self.tile_confidence = tile_confidence
         path = Path(model_path)
         if path.suffix.lower() != ".onnx" or not path.is_file():
             raise ValueError("Hard-hat model must be a local .onnx file")
@@ -44,9 +49,47 @@ class HardhatDetector:
         return matches[0]
 
     def detect(self, frame):
+        events = self._detect_view(frame)
+        if self.tile_confidence is None:
+            return events
+        return small_head_tiles(frame, events, self._detect_view, self.tile_confidence)
+
+    def _detect_view(self, frame):
         blob = cv2.dnn.blobFromImage(frame, 1 / 255, (640, 640), swapRB=True)
         predictions = self.session.run(None, {self.input_name: blob})[0][0]
         return bare_head_evidence(predictions, self.missing_class, self.confidence_threshold, frame.shape)
+
+
+def small_head_tiles(frame, full_frame_events, infer, confidence):
+    """Supplement full-frame evidence with small heads from four overlapping crops."""
+    height, width = frame.shape[:2]
+    tile_h, tile_w = round(height * 0.6), round(width * 0.6)
+    candidates = []
+    for left in (0, width - tile_w):
+        for top in (0, height - tile_h):
+            crop = frame[top:top + tile_h, left:left + tile_w]
+            for event in infer(crop):
+                x, y, right, bottom = event["bbox"]
+                if event["confidence"] < confidence or bottom - y > height * 0.20:
+                    continue
+                if min(x, y, tile_w - right, tile_h - bottom) <= 1:
+                    continue
+                candidates.append({**event, "bbox": [left + x, top + y, left + right, top + bottom],
+                                   "view": "hardhat_tile"})
+    events = list(full_frame_events)
+    for event in sorted(candidates, key=lambda item: -item["confidence"]):
+        if all(box_iou(event["bbox"], other["bbox"]) < 0.45 for other in events):
+            events.append(event)
+    return events
+
+
+def box_iou(a, b):
+    left, top = max(a[0], b[0]), max(a[1], b[1])
+    right, bottom = min(a[2], b[2]), min(a[3], b[3])
+    intersection = max(0, right - left) * max(0, bottom - top)
+    area = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1])
+    union = area - intersection
+    return intersection / union if union > 0 else 0.0
 
 
 def bare_head_evidence(predictions, missing_class, threshold, frame_shape):

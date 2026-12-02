@@ -30,6 +30,7 @@ fall_detection:
 
 ppe_detection:
   hardhat_model_path: null         # optional local ONNX model for explicit NO-Hardhat evidence
+  hardhat_tile_confidence: null    # enable four extra views for small heads on distant cameras
   hardhat_fallback_path: null      # optional second local ONNX model
   fall_only_crops: false          # keep PPE evidence on the full-frame path when enabled
   worker_crops: 0                  # extra worker views per frame, 0 to 4

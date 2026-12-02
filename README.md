@@ -119,6 +119,19 @@ The local comparison used `best.onnx` from the [pinned construction PPE model re
 
 To try both checkpoints on the same camera, set `ppe_detection.hardhat_fallback_path` to a second ONNX file. In the evaluator, pass `--hardhat-model primary.onnx --hardhat-fallback backup.onnx`. The second model runs when at least one visible track lacks a missing-hard-hat detection. Its detections must match a single worker, and each worker still contributes at most one observation per frame. Both checkpoints use the configured PPE confidence threshold. Alerts supported by the second model at confirmation record `evidence_view: hardhat_fallback`. Compare alert quality and throughput on representative footage before enabling two checkpoints on a camera.
 
+### Small heads in distant camera views
+
+With a primary hard-hat ONNX checkpoint configured, set `ppe_detection.hardhat_tile_confidence: 0.50` on the camera to run four additional overlapping crops. The detector retains the original full-frame detections and merges duplicate boxes before associating evidence with workers. A tile can contribute at most one observation to a worker's confirmation window per frame. Alerts can record `evidence_view: hardhat_tile`. The extra passes are disabled by default because they increase CPU work.
+
+Both video evaluators accept `--hardhat-tile-confidence 0.50`. To compare box-level recall, run the image evaluator twice against the same annotations. The manifest is a JSON list of FiftyOne records with `filepath` and `ground_truth.detections`. Place each image under its original basename alongside the manifest or supply `--media-dir`.
+
+```console
+python evaluate_hardhat.py manifest.json buildvision.onnx
+python evaluate_hardhat.py manifest.json buildvision.onnx --hardhat-tile-confidence 0.50
+```
+
+On 60 additional labeled images the extra views recovered seven more heads. The model still missed 126 of 181. See the [validation details](docs/expanded-validation.md#small-head-localization-on-additional-images).
+
 ## Local validation results
 
 The [video regression suite](docs/expanded-validation.md#run-the-sample-videos-as-a-regression-suite) runs labeled online and bundled excerpts through the runtime detector. It checks worker coverage, expected alerts, and unexpected alerts.

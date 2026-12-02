@@ -74,3 +74,14 @@ python evaluate_suite.py docs/sample-replays.json --media-dir .pytest_cache/repl
 The benchmark uses the same two ONNX checkpoints documented above, a 512-pixel person input, a 416-pixel PPE input, pixelated preview, and one fall-only worker crop for the fall cases. The command writes JSON results and exits with status 1 when a case fails.
 
 The new Fall 07 replay exposed a duplicate alert when the same person acquired a second tracking ID. Safeguard now checks recent fall alerts before sending another. It suppresses a new ID only when the earlier ID is no longer visible, the boxes overlap sufficiently, and the earlier alert was within two seconds. Separate workers with active IDs continue to alert independently.
+
+## Small-head localization on additional images
+
+A separate 60-image sample contained 181 annotated bare heads across 30 positive images and 30 helmet-only comparison images. All 60 file hashes were distinct from the 200-image benchmark. Both runs used the same BuildVision weights at 0.30 full-frame confidence. The additional views used 0.50 confidence. Each annotated head could match one prediction at IoU ≥ 0.50.
+
+| Mode | Matched heads | Missed heads | Unmatched predictions | Helmet-only images flagged |
+| --- | ---: | ---: | ---: | ---: |
+| Full frame | 48 | 133 | 16 | 0/30 |
+| Full frame and four crops | 55 | 126 | 18 | 0/30 |
+
+To reproduce the second sample, exclude the earlier 200 filepaths from the pinned Voxel51 records. With Python 3.13 and a single `random.Random(746325)`, draw 30 rows from the remaining filepath-sorted positive group, then 30 from the remaining filepath-sorted helmet-only group. Use the two image evaluator commands in the README. Source scenes may be related and the checkpoint's training overlap is unknown.

@@ -60,6 +60,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--media-dir", type=Path, help="Base directory for the local clips")
+    parser.add_argument("--hardhat-tile-confidence", type=float, help="Minimum confidence for extra small-head views")
     parser.add_argument("--hardhat-model", type=Path)
     parser.add_argument("--hardhat-fallback", type=Path)
     parser.add_argument("--cpu-threads", type=int, default=2)
@@ -76,7 +77,8 @@ def main():
             raise ValueError("Expected a nonempty list of replay cases")
         media_dir = args.media_dir or args.manifest.parent
         profiles = {
-            "hardhat": {"hardhat_model": args.hardhat_model, "hardhat_fallback": args.hardhat_fallback},
+            "hardhat": {"hardhat_model": args.hardhat_model, "hardhat_fallback": args.hardhat_fallback,
+                        "hardhat_tile_confidence": args.hardhat_tile_confidence},
             "fall": {"ppe_worker_crops": 1, "fall_only_crops": True},
             "zone": {},
         }

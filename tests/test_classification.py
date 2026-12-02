@@ -333,3 +333,37 @@ def test_alert_scoring_reassigns_overlapping_general_and_specific_windows():
     score = score_alerts([vest, hat], [general, specific])
     assert len(score["matched"]) == 2
     assert not score["missed"] and not score["unexpected"]
+
+def test_small_heads_restore_coordinates_and_keep_one_box_per_head():
+    import numpy as np
+    from modules.hardhat_detector import small_head_tiles
+
+    frame = np.zeros((100, 200, 3), dtype=np.uint8)
+    original = {"bbox": [85, 45, 95, 55], "confidence": 0.7}
+    other = {"bbox": [20, 10, 30, 18], "confidence": 0.6}
+    crops = iter([[], [], [], [
+        {"bbox": [5, 5, 15, 15], "confidence": 0.9},  # existing head
+        other, other,  # one new head
+        {"bbox": [0, 20, 5, 28], "confidence": 0.9},  # crop boundary
+        {"bbox": [40, 5, 50, 40], "confidence": 0.9},  # large head
+        {"bbox": [50, 10, 60, 18], "confidence": 0.49},
+    ]])
+    results = small_head_tiles(frame, [original], lambda image: next(crops), 0.5)
+    assert results == [original, {**other, "bbox": [100, 50, 110, 58], "view": "hardhat_tile"}]
+
+def test_image_benchmark_counts_repeated_boxes_and_negative_images(tmp_path):
+    import cv2
+    import numpy as np
+    from types import SimpleNamespace
+    from evaluate_hardhat import evaluate_images
+
+    assert cv2.imwrite(str(tmp_path / "frame.png"), np.zeros((20, 40, 3), dtype=np.uint8))
+    head = {"label": "head", "bounding_box": [0, 0, 0.5, 0.5]}
+    rows = [{"filepath": "frame.png", "ground_truth": {"detections": labels}}
+            for labels in ([head], [])]
+    box = {"bbox": [0, 0, 20, 10], "confidence": 0.8}
+    detector = SimpleNamespace(detect=lambda frame: [box, box])
+    assert evaluate_images(rows, tmp_path, detector) == {
+        "images": 2, "matched_heads": 1, "extra_boxes": 3, "missed_heads": 0,
+        "negative_images": 1, "negative_images_flagged": 1,
+    }

@@ -40,7 +40,8 @@ class Enhanced2A2SDetector:
     def __init__(self, cap, camera_id: str = "cam_01", *, alert_path=None,
                  enable_notifications=True, replay=False, device=None,
                  person_image_size=None, ppe_image_size=None, ppe_worker_crops=None,
-                 hardhat_model=None, person_tile_fallback=None, fall_only_crops=None, hardhat_fallback=None):
+                 hardhat_model=None, person_tile_fallback=None, fall_only_crops=None, hardhat_fallback=None,
+                 hardhat_tile_confidence=None):
         self.cap = cap
 
         # FIX #3 — load per-camera config instead of hardcoded constants
@@ -85,7 +86,13 @@ class Enhanced2A2SDetector:
             image_size=cfg['ppe_detection'].get('image_size', 640) if ppe_image_size is None else ppe_image_size,
         )
         hardhat_path = cfg["ppe_detection"].get("hardhat_model_path") if hardhat_model is None else hardhat_model
-        self.hardhat_detector = HardhatDetector(hardhat_path, self.ppe_detector.confidence_threshold) if hardhat_path else None
+        tile_confidence = (cfg["ppe_detection"].get("hardhat_tile_confidence")
+                           if hardhat_tile_confidence is None else hardhat_tile_confidence)
+        if tile_confidence is not None and not hardhat_path:
+            raise ValueError("Hard-hat tiles require a primary hard-hat ONNX model")
+        self.hardhat_detector = HardhatDetector(
+            hardhat_path, self.ppe_detector.confidence_threshold, tile_confidence=tile_confidence,
+        ) if hardhat_path else None
         fallback_path = cfg["ppe_detection"].get("hardhat_fallback_path") if hardhat_fallback is None else hardhat_fallback
         if fallback_path and (not hardhat_path or Path(fallback_path).resolve() == Path(hardhat_path).resolve()):
             raise ValueError("Hard-hat fallback needs a different ONNX file from the primary hard-hat model")
