@@ -36,3 +36,5 @@ logs/*.jsonl
 logs/
 PyWhatKit_DB.txt
 release/
+weights/nd-ppe-yolo11s.onnx
+weights/hardhat-fallback.onnx

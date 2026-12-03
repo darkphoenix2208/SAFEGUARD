@@ -187,3 +187,19 @@ Zone replay keeps up to roughly five seconds before and three seconds after a tr
 Run `python -m pytest tests -q` for the Python suite. A full recorded-video test requires the runtime dependencies and local person checkpoint. For each optional React app under `frontend`, run `npm ci`, `npm run lint`, and `npm run build`.
 
 The separate motion dashboard runs via `python app2.py` on port 5000. To rebuild distribution archives, run `python build_release.py` with the local person checkpoint available.
+
+### CPU hard-hat camera profile
+
+The `hardhat_cpu` camera profile uses a YOLO11s primary checkpoint and a second checkpoint for workers without primary evidence. To run it on Windows, use the following commands from the repository root after installing the application dependencies and configuring your camera and service token.
+
+```powershell
+python -m pip install onnxruntime==1.32.0 openvino==2026.5.0
+python install_hardhat.py
+python install_hardhat.py --fallback
+$env:SAFEGUARD_CAMERA_ID = 'hardhat_cpu'
+$env:SAFEGUARD_HARDHAT_BACKEND = 'openvino'
+$env:SAFEGUARD_PREVIEW = 'pixelated'
+python app.py --production --cpu-threads 2 --opencv-threads 2
+```
+
+The installer pins both downloads and checks their SHA-256 hashes. The primary model found 130 of 181 labeled bare heads on the 60-image sample, with 28 unmatched predictions and four of 30 helmet-only images flagged. The publisher lists SHWD among its training datasets, so overlap with public benchmark imagery is possible. The five video checks exercise worker association and temporal confirmation. The fallback license discrepancy described above applies to this profile. [Primary model card](https://huggingface.co/nduka1999/nd_ppe_yolo11s/tree/90f3e8915ef403dbbc77bb6ba713916321e2970f)

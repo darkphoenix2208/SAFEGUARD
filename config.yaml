@@ -68,6 +68,15 @@ alert_logging:
   camera_id: "cam_01"               # overridden per-camera deployment
 
 cameras:
+  hardhat_cpu:
+    name: "CPU hard-hat monitoring"
+    person_image_size: 512
+    ppe_detection:
+      image_size: 416
+      hardhat_model_path: "weights/nd-ppe-yolo11s.onnx"
+      hardhat_fallback_path: "weights/hardhat-fallback.onnx"
+    alert_logging:
+      camera_id: "hardhat_cpu"
   cam_01:
     name: "Excavation Zone"
     alert_logging:

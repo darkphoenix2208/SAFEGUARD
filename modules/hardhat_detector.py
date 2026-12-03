@@ -1,5 +1,6 @@
 """Read explicit bare-head detections from a local YOLO ONNX export."""
 from ast import literal_eval
+import os
 from pathlib import Path
 
 import cv2
@@ -38,6 +39,17 @@ class HardhatDetector:
             raise ValueError("Hard-hat model needs raw YOLO boxes and class scores without embedded NMS")
         self.confidence_threshold = confidence_threshold
         self.model_path = path
+        self.compiled_model = None
+        backend = os.environ.get("SAFEGUARD_HARDHAT_BACKEND", "onnxruntime").lower()
+        if backend == "openvino":
+            import openvino as ov
+
+            self.compiled_model = ov.Core().compile_model(str(path), "CPU", {
+                "PERFORMANCE_HINT": "LATENCY", "INFERENCE_NUM_THREADS": 2,
+            })
+            self.session = None
+        elif backend != "onnxruntime":
+            raise ValueError("SAFEGUARD_HARDHAT_BACKEND must be onnxruntime or openvino")
 
     def _missing_class(self, metadata):
         try:
@@ -63,7 +75,10 @@ class HardhatDetector:
 
     def _detect_view(self, frame):
         blob = cv2.dnn.blobFromImage(frame, 1 / 255, (640, 640), swapRB=True)
-        predictions = self.session.run(None, {self.input_name: blob})[0][0]
+        if self.compiled_model is None:
+            predictions = self.session.run(None, {self.input_name: blob})[0][0]
+        else:
+            predictions = self.compiled_model([blob])[0][0]
         return bare_head_evidence(predictions, self.missing_class, self.confidence_threshold, frame.shape)
 
 

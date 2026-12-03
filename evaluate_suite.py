@@ -65,6 +65,8 @@ def main():
     parser.add_argument("--hardhat-model", type=Path)
     parser.add_argument("--hardhat-fallback", type=Path)
     parser.add_argument("--cpu-threads", type=int, default=2)
+    parser.add_argument("--person-image-size", type=int, default=512)
+    parser.add_argument("--ppe-image-size", type=int, default=416)
     args = parser.parse_args()
     if args.cpu_threads < 1:
         parser.error("--cpu-threads must be positive")
@@ -91,7 +93,8 @@ def main():
                 raise ValueError("Hard-hat cases require --hardhat-model")
             report = evaluate(
                 media_dir / case["video"], case.get("camera", "cam_01"), None,
-                device="cpu", pixelated_preview=True, person_image_size=512, ppe_image_size=416,
+                device="cpu", pixelated_preview=True, person_image_size=args.person_image_size,
+                ppe_image_size=args.ppe_image_size,
                 zone=case.get("zone"), **profiles[profile],
             )
             result = {"name": case["name"], **score_case(case, report)}
