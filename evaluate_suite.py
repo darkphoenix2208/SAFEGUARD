@@ -65,14 +65,17 @@ def main():
     parser.add_argument("--hardhat-model", type=Path)
     parser.add_argument("--hardhat-fallback", type=Path)
     parser.add_argument("--cpu-threads", type=int, default=2)
+    parser.add_argument("--min-fps", type=float, help="Require this processing FPS on every individual clip")
     parser.add_argument("--person-image-size", type=int, default=512)
     parser.add_argument("--ppe-image-size", type=int, default=416)
     args = parser.parse_args()
     if args.cpu_threads < 1:
         parser.error("--cpu-threads must be positive")
-    import torch
+    if args.min_fps is not None and not 0 < args.min_fps < float("inf"):
+        parser.error("--min-fps must be positive and finite")
+    from modules.inference_threads import configure_cpu_threads
 
-    torch.set_num_threads(args.cpu_threads)
+    configure_cpu_threads(args.cpu_threads)
     cv2.setNumThreads(args.cpu_threads)
     try:
         cases = json.loads(args.manifest.read_text(encoding="utf8"))
@@ -98,6 +101,10 @@ def main():
                 zone=case.get("zone"), **profiles[profile],
             )
             result = {"name": case["name"], **score_case(case, report)}
+            if args.min_fps is not None:
+                result["min_fps"] = args.min_fps
+                result["throughput_passed"] = report["processing_fps"] >= args.min_fps
+                result["passed"] = result["passed"] and result["throughput_passed"]
             results.append(result)
             print(f"{'PASS' if result['passed'] else 'FAIL'} {case['name']}", file=sys.stderr, flush=True)
     except (KeyError, OSError, TypeError, ValueError, RuntimeError) as error:

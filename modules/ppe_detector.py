@@ -1,3 +1,5 @@
+from .inference_threads import preserve_cpu_threads
+
 import cv2
 import os
 import logging
@@ -92,6 +94,7 @@ class PPEDetector:
             from ultralytics import YOLO
 
             self.model = YOLO(self.model_path)
+            preserve_cpu_threads(self.model)
             if device is not None:
                 self.model.to(device)
             model_names = self.model.names

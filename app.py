@@ -1506,9 +1506,9 @@ def main():
         if count is not None and count < 1:
             parser.error(f"{name} must be positive")
     if args.cpu_threads is not None:
-        import torch
+        from modules.inference_threads import configure_cpu_threads
 
-        torch.set_num_threads(args.cpu_threads)
+        configure_cpu_threads(args.cpu_threads)
     if args.opencv_threads is not None:
         cv2.setNumThreads(args.opencv_threads)
 

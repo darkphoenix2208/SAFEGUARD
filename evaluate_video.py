@@ -277,8 +277,8 @@ def main():
             parser.error("OpenCV threads must be positive")
         cv2.setNumThreads(args.opencv_threads)
     if args.cpu_threads:
-        import torch
-        torch.set_num_threads(args.cpu_threads)
+        from modules.inference_threads import configure_cpu_threads
+        configure_cpu_threads(args.cpu_threads)
     if args.max_frames is not None and args.max_frames < 1:
         parser.error("--max-frames must be positive")
     if (args.alert_type or args.detection_class) and not args.labels:

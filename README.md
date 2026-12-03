@@ -203,3 +203,7 @@ python app.py --production --cpu-threads 2 --opencv-threads 2
 ```
 
 The installer pins both downloads and checks their SHA-256 hashes. The primary model found 130 of 181 labeled bare heads on the 60-image sample, with 28 unmatched predictions and four of 30 helmet-only images flagged. The publisher lists SHWD among its training datasets, so overlap with public benchmark imagery is possible. The five video checks exercise worker association and temporal confirmation. The fallback license discrepancy described above applies to this profile. [Primary model card](https://huggingface.co/nduka1999/nd_ppe_yolo11s/tree/90f3e8915ef403dbbc77bb6ba713916321e2970f)
+
+The service and replay tools reapply an explicit `--cpu-threads` setting after YOLO initializes each CPU predictor. To check throughput clip by clip, pass `--min-fps 1` to `evaluate_suite.py`. The command exits unsuccessfully if any clip falls below the threshold or fails its annotated alert checks. The metric includes decoding, detection, tracking, rendering, and JPEG encoding. It measures recorded processing speed. A live camera can also drop frames or incur capture and transport delays.
+
+An Intel system with a supported OpenVINO GPU device can use `SAFEGUARD_HARDHAT_BACKEND=openvino-gpu` for the dedicated hard-hat checkpoints. The other models still use the configured application device. Compare complete replay runs on the deployment machine before selecting a backend.

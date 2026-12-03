@@ -9,6 +9,8 @@ import numpy as np
 
 class HardhatDetector:
     def __init__(self, model_path, confidence_threshold, *, tile_confidence=None, worker_confidence=None):
+        if type(confidence_threshold) not in (int, float) or not 0 < confidence_threshold <= 1:
+            raise ValueError("Hard-hat confidence must be greater than zero and at most one")
         for name, threshold in (("tile", tile_confidence), ("worker", worker_confidence)):
             if threshold is not None and (
                 type(threshold) not in (int, float) or not confidence_threshold <= threshold <= 1
@@ -41,15 +43,17 @@ class HardhatDetector:
         self.model_path = path
         self.compiled_model = None
         backend = os.environ.get("SAFEGUARD_HARDHAT_BACKEND", "onnxruntime").lower()
-        if backend == "openvino":
+        if backend in ("openvino", "openvino-gpu"):
             import openvino as ov
 
-            self.compiled_model = ov.Core().compile_model(str(path), "CPU", {
-                "PERFORMANCE_HINT": "LATENCY", "INFERENCE_NUM_THREADS": 2,
-            })
+            device = "GPU" if backend == "openvino-gpu" else "CPU"
+            options = {"PERFORMANCE_HINT": "LATENCY"}
+            if device == "CPU":
+                options["INFERENCE_NUM_THREADS"] = 2
+            self.compiled_model = ov.Core().compile_model(str(path), device, options)
             self.session = None
         elif backend != "onnxruntime":
-            raise ValueError("SAFEGUARD_HARDHAT_BACKEND must be onnxruntime or openvino")
+            raise ValueError("SAFEGUARD_HARDHAT_BACKEND must be onnxruntime, openvino or openvino-gpu")
 
     def _missing_class(self, metadata):
         try:

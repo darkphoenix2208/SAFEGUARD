@@ -1,3 +1,5 @@
+from .inference_threads import preserve_cpu_threads
+
 import cv2
 import numpy as np
 from ultralytics import YOLO
@@ -205,6 +207,7 @@ class Enhanced2A2SDetector:
             cfg = get_config(self.camera_id)
             model_path = cfg.get('model_path', 'yolov8s.pt' if os.path.exists('yolov8s.pt') else 'yolov8n.pt')
             self.yolo_model = YOLO(model_path)
+            preserve_cpu_threads(self.yolo_model)
             self.yolo_model.to(self.device)
             logger.info(f"YOLO model loaded successfully ({model_path})")
         except Exception as e:
