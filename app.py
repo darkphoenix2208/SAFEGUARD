@@ -1497,6 +1497,16 @@ def main():
     parser.add_argument("--cpu-threads", type=int, help="Set the PyTorch CPU thread count")
     parser.add_argument("--opencv-threads", type=int, help="Set the OpenCV thread count")
     args = parser.parse_args()
+    host = "0.0.0.0" if os.getenv("RENDER") == "true" else "127.0.0.1"
+    if host == "0.0.0.0" and not args.production:
+        parser.error("Render requires --production and operator authentication")
+    port_setting = os.getenv("PORT", "10000") if host == "0.0.0.0" else os.getenv("SAFEGUARD_PORT", "8080")
+    try:
+        port = int(port_setting)
+        if not 1 <= port <= 65535:
+            raise ValueError
+    except ValueError:
+        parser.error("HTTP port must be an integer from 1 to 65535")
     if args.production:
         for setting in ("SAFEGUARD_SOURCE", "SAFEGUARD_OPERATOR_PASSWORD"):
             if not os.getenv(setting):
@@ -1523,7 +1533,7 @@ def main():
                 raise SystemExit("Camera initialization failed")
 
         # One process owns the camera. Stream admission leaves capacity for controls.
-        serve(app, host="127.0.0.1", port=int(os.getenv("SAFEGUARD_PORT", "8080")),
+        serve(app, host=host, port=port,
               threads=8, max_request_body_size=65536, expose_tracebacks=False)
     finally:
         atexit.unregister(_cleanup_handler)

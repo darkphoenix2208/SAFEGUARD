@@ -61,6 +61,8 @@ python app.py --production
 
 Production mode starts the configured source automatically, requires the configured PPE checkpoint and class names, and serves HTTP through Waitress on loopback. Put HTTPS in front of Waitress for network access. The authenticated `/readyz` endpoint returns 200 when a processed frame is fresh and 503 while the camera starts, reconnects, stops, goes stale, or encounters a processing error. `/health_check` returns dashboard status, frame age, recent processed FPS, and the number of overwritten source frames. Readiness indicates frame freshness. Use the FPS metric to assess throughput separately.
 
+On Render, the same production command listens on `0.0.0.0` using Render's `PORT`. Set `SAFEGUARD_OPERATOR_PASSWORD` as a service secret, set `SAFEGUARD_SOURCE=test1.mp4` for the bundled recording, and use `python app.py --production --cpu-threads 2 --opencv-threads 2` as the start command. Use the platform's TCP health check and verify frame readiness separately with an authenticated request to `/readyz`.
+
 | Setting | Purpose |
 | --- | --- |
 | `SAFEGUARD_SOURCE` | Recording path, local camera index such as `0`, or a supported stream URL. |
