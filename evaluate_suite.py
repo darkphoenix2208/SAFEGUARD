@@ -1,5 +1,7 @@
 """Evaluate named video samples with Safeguard's normal detector and alert rules."""
 import argparse
+import hashlib
+import platform
 from collections import Counter
 import json
 import sys
@@ -48,6 +50,8 @@ def score_case(case, report):
         "passed": not score["missed"] and not score["unexpected"] and frames_with_people >= min_people_frames,
         "frames": report["frames"], "frames_with_people": frames_with_people,
         "min_frames_with_people": min_people_frames,
+        "source_fps": report.get("source_fps"),
+        "frame_latency_p95_ms": report.get("frame_latency_p95_ms"),
         "processing_fps": report["processing_fps"], "alerts_by_type": dict(Counter(
             event["alert_type"] for event in report["events"]
         )),
@@ -78,7 +82,8 @@ def main():
     configure_cpu_threads(args.cpu_threads)
     cv2.setNumThreads(args.cpu_threads)
     try:
-        cases = json.loads(args.manifest.read_text(encoding="utf8"))
+        manifest = args.manifest.read_bytes()
+        cases = json.loads(manifest)
         if not isinstance(cases, list) or not cases:
             raise ValueError("Expected a nonempty list of replay cases")
         media_dir = args.media_dir or args.manifest.parent
@@ -100,7 +105,7 @@ def main():
                 ppe_image_size=args.ppe_image_size,
                 zone=case.get("zone"), **profiles[profile],
             )
-            result = {"name": case["name"], **score_case(case, report)}
+            result = {"name": case["name"], "profile": profile, **score_case(case, report)}
             if args.min_fps is not None:
                 result["min_fps"] = args.min_fps
                 result["throughput_passed"] = report["processing_fps"] >= args.min_fps
@@ -110,7 +115,20 @@ def main():
     except (KeyError, OSError, TypeError, ValueError, RuntimeError) as error:
         parser.error(str(error))
     passed = all(result["passed"] for result in results)
-    print(json.dumps({"passed": passed, "cases": results}, indent=2))
+    print(json.dumps({
+        "passed": passed,
+        "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
+        "environment": {
+            "system": platform.platform(), "processor": platform.processor(),
+            "device": "cpu", "cpu_threads": args.cpu_threads, "opencv": cv2.__version__,
+        },
+        "configuration": {
+            "person_image_size": args.person_image_size, "ppe_image_size": args.ppe_image_size,
+            "worker_confidence": args.hardhat_worker_confidence,
+            "tile_confidence": args.hardhat_tile_confidence,
+        },
+        "cases": results,
+    }, indent=2))
     return 0 if passed else 1
 
 
