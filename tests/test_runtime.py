@@ -309,3 +309,39 @@ def test_latest_camera_source_reopens_after_disconnect():
         opened.set()
         source.stop()
     assert second.closed
+
+
+def test_motion_beyond_gate_never_counts():
+    counter = LineCounter((10, 50), (90, 50))
+    for x in (5, 95):
+        for y in (40, 50, 60, 40):
+            counter.update({x: {"centroid": (x, y)}})
+    assert (counter.entry_count, counter.exit_count) == (0, 0)
+
+
+def test_gate_crossing_with_on_line_observations_and_return():
+    counter = LineCounter((50, 10), (50, 90))
+    for x in (60, 50, 49, 40, 50, 60):
+        counter.update({1: {"centroid": (x, 35)}})
+    assert (counter.entry_count, counter.exit_count) == (1, 1)
+
+
+def test_walking_around_gate_permits_second_entry():
+    counter = LineCounter((10, 50), (90, 50))
+    for point in [(40, 40), (40, 60), (95, 60), (95, 40), (40, 40), (40, 60)]:
+        counter.update({1: {"centroid": point}})
+    assert counter.get_counts() == {"entries": 2, "exits": 0, "net": 2}
+
+
+def test_diagonal_gate_touch_and_retreat_does_not_count():
+    counter = LineCounter((10, 10), (90, 90))
+    for point in [(50, 40), (50, 50), (50, 40), (50, 60), (51, 61)]:
+        counter.update({1: {"centroid": point}})
+    assert counter.get_counts() == {"entries": 1, "exits": 0, "net": 1}
+
+
+def test_gate_pause_longer_than_history_window():
+    counter = LineCounter((10, 50), (90, 50))
+    for y in [40] + [50] * 100 + [60, 60]:
+        counter.update({1: {"centroid": (50, y)}})
+    assert counter.get_counts() == {"entries": 1, "exits": 0, "net": 1}

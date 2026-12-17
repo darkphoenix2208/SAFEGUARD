@@ -262,7 +262,6 @@ class Enhanced2A2SDetector:
             self.hardhat_observations.clear()
             self._pose_cache.clear()
             self.line_counter.object_states.clear()
-            self.line_counter._last_direction.clear()
             self.zone_analyzer.relinker = IDRelinker()
             self.frame_count = 0
             with self._stats_lock:

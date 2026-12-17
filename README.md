@@ -8,6 +8,12 @@
 
 *The incident workspace shown with a sample review built from bundled footage.*
 
+## How a gate crossing is counted
+
+The counter checks the tracked path against the **visible line segment**. Passing beyond an endpoint does not count. A worker who enters, walks back around the endpoint and enters again generates two entries. A touch followed by a retreat generates none. Direction depends on endpoint order.
+
+Run `python -m pytest tests/test_runtime.py -k "gate or crossing"` to replay synthetic paths without a camera or model checkpoint. These checks isolate counting logic from detection accuracy.
+
 ## From camera to review
 
 ```mermaid

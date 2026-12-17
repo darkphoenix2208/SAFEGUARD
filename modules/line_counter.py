@@ -1,8 +1,10 @@
 import logging
 import math
 
-logger = logging.getLogger(__name__)
 from collections import defaultdict
+
+logger = logging.getLogger(__name__)
+
 
 class LineCounter:
     """Enhanced line crossing counter for entry/exit tracking"""
@@ -15,22 +17,15 @@ class LineCounter:
         
         # Track object states
         self.object_states = defaultdict(lambda: {
-            'positions_history': [],
-            'line_side_history': [],
-            'crossing_state': 'none',  # none, approaching, crossing, crossed
-            'crossing_direction': None,
-            'confidence_count': 0,
+            'previous': None,
+            'stable_side': 0,
+            'touched_gate': False,
             'last_seen_frame': 0
         })
         
-        self.crossed_objects = set()
         self.entry_count = 0
         self.exit_count = 0
         self.frame_count = 0
-        # FIX #6 — track last confirmed direction per person so they can
-        # cross multiple times (enter → exit → enter again) correctly.
-        self._last_direction: dict = {}
-        
         # Calculate line properties
         self._calculate_line_properties()
         
@@ -76,39 +71,6 @@ class LineCounter:
         """Check if point is within buffer zone of the line"""
         return abs(self._point_to_line_distance(point)) <= self.buffer_zone
     
-    def _detect_crossing_pattern(self, object_state):
-        """Detect if object has crossed the line based on position history"""
-        positions = object_state['positions_history']
-        sides = object_state['line_side_history']
-        
-        if len(positions) < 2 or len(sides) < 2:
-            return False, None
-            
-        # Look for clear side transition
-        recent_sides = sides[-5:]  # Check last 5 positions
-        
-        # Remove zeros (on-line positions) for cleaner analysis
-        non_zero_sides = [s for s in recent_sides if s != 0]
-        
-        if len(non_zero_sides) < 2:
-            return False, None
-            
-        # Check for side change
-        first_side = non_zero_sides[0]
-        last_side = non_zero_sides[-1]
-        
-        if first_side != last_side:
-            # Determine direction based on normal vector orientation
-            # If normal points right of line direction:
-            # -1 to 1: entry (crossing from left to right)
-            # 1 to -1: exit (crossing from right to left)
-            if first_side == -1 and last_side == 1:
-                return True, 'entry'
-            elif first_side == 1 and last_side == -1:
-                return True, 'exit'
-                
-        return False, None
-    
     def _line_segment_intersection(self, p1, p2):
         """Check if line segment p1-p2 intersects with counting line"""
         x1, y1 = p1
@@ -137,87 +99,32 @@ class LineCounter:
             centroid = info['centroid']
             state = self.object_states[object_id]
             
-            # Update position history (keep last 10 positions)
-            state['positions_history'].append(centroid)
-            if len(state['positions_history']) > 10:
-                state['positions_history'].pop(0)
-            
-            # Update line side history
-            line_side = self._get_line_side(centroid)
-            state['line_side_history'].append(line_side)
-            if len(state['line_side_history']) > 10:
-                state['line_side_history'].pop(0)
-            
+            previous = state['previous']
+            state['previous'] = centroid
             state['last_seen_frame'] = self.frame_count
-            
-            # Skip if not enough history
-            if len(state['positions_history']) < 2:
+            if previous is not None and self._line_segment_intersection(previous, centroid):
+                state['touched_gate'] = True
+
+            # A person can pause on the gate for many frames. Only commit
+            # a transition once they leave the two-pixel neutral band.
+            side = self._get_line_side(centroid)
+            if side == 0:
                 continue
-            
-            # Check for crossing using multiple methods
-            crossed = False
-            direction = None
-            
-            # Method 1: Line segment intersection
-            prev_pos = state['positions_history'][-2]
-            curr_pos = state['positions_history'][-1]
-            
-            if self._line_segment_intersection(prev_pos, curr_pos):
-                # Determine direction based on side transition
-                prev_side = self._get_line_side(prev_pos)
-                curr_side = self._get_line_side(curr_pos)
-                
-                if prev_side != curr_side and prev_side != 0 and curr_side != 0:
-                    if prev_side == -1 and curr_side == 1:
-                        direction = 'entry'
-                    elif prev_side == 1 and curr_side == -1:
-                        direction = 'exit'
-                    crossed = True
-            
-            # Method 2: Pattern-based detection for missed intersections
-            if not crossed:
-                crossed, direction = self._detect_crossing_pattern(state)
-            
-            # Method 3: Confidence-based detection for objects near line
-            if not crossed and self._is_near_line(centroid):
-                if state['crossing_state'] == 'none':
-                    state['crossing_state'] = 'approaching'
-                elif state['crossing_state'] == 'approaching':
-                    # Check if we have a clear direction
-                    _, potential_direction = self._detect_crossing_pattern(state)
-                    if potential_direction:
-                        state['confidence_count'] += 1
-                        state['crossing_direction'] = potential_direction
-                        
-                        if state['confidence_count'] >= self.min_confidence_frames:
-                            crossed = True
-                            direction = potential_direction
-                            state['crossing_state'] = 'crossed'
-            else:
-                # Reset approaching state if moved away from line
-                if not self._is_near_line(centroid):
-                    state['crossing_state'] = 'none'
-                    state['confidence_count'] = 0
-                    state['crossing_direction'] = None
-            
-            # FIX #6 — count crossing if direction differs from last confirmed direction.
-            # This allows the same person to be counted on every genuine direction change
-            # (enter → exit → enter again) instead of being blocked after the first crossing.
-            if crossed and direction:
-                last = self._last_direction.get(object_id)
-                if direction != last:
-                    self._last_direction[object_id] = direction
-                    if direction == 'entry':
-                        self.entry_count += 1
-                        logger.info(f"ENTRY detected for object {object_id} at frame {self.frame_count}")
-                    elif direction == 'exit':
-                        self.exit_count += 1
-                        logger.info(f"EXIT detected for object {object_id} at frame {self.frame_count}")
-                    
-                    # Reset state after counting
-                    state['crossing_state'] = 'crossed'
-                    state['confidence_count'] = 0
-        
+            crossed = state['touched_gate'] and state['stable_side'] == -side
+            state['stable_side'] = side
+            state['touched_gate'] = False
+
+            # Each transition ends at the current observation, so it can
+            # only fire once. A return outside the gate must allow re-entry.
+            if crossed:
+                direction = 'entry' if side == 1 else 'exit'
+                if direction == 'entry':
+                    self.entry_count += 1
+                else:
+                    self.exit_count += 1
+                logger.info("%s detected for object %s at frame %s",
+                            direction.upper(), object_id, self.frame_count)
+
         # Clean up old objects that haven't been seen recently
         self._cleanup_old_objects(current_object_ids)
     
@@ -232,13 +139,9 @@ class LineCounter:
         
         for object_id in objects_to_remove:
             del self.object_states[object_id]
-            self.crossed_objects.discard(object_id)
-            self._last_direction.pop(object_id, None)
     
     def reset_counts(self):
         """Reset all counts and tracked objects"""
-        self.crossed_objects.clear()
-        self._last_direction.clear()
         self.entry_count = 0
         self.exit_count = 0
         self.object_states.clear()
